@@ -28,7 +28,7 @@
       <button type="button" data-view="quote">Quote</button>
       <button type="button" data-view="quotes">Saved quotes</button>
       <button type="button" data-view="portfolio">Portfolios</button>
-      <button type="button" data-view="letters">Letters</button>
+      <button type="button" data-view="marketing">Marketing</button>
       <button type="button" data-view="measure" class="measure-only">Measure</button>
       <button type="button" data-view="admin" class="admin-only">Admin</button>
     </nav>
@@ -312,7 +312,11 @@
 <!-- CUSTOMER PORTAL (filled by portal.js?v=4afff4439d) -->
 <main id="view-portal" class="wrap" hidden></main>
 
-<main id="view-letters" class="wrap" hidden></main>
+<main id="view-marketing" class="wrap" hidden>
+  <div class="viewbar"><div><h2 class="vtitle">Marketing</h2><p class="sub">Reach new customers.</p></div>
+    <div class="seg" id="mkTabs" role="tablist"><button type="button" class="on" data-mk="letters" role="tab" aria-selected="true">Intro letters</button></div></div>
+  <div data-mksec="letters" id="mkLetters"></div>
+</main>
 
 <!-- MEASURE (dev) -->
 <main id="view-measure" class="wrap" hidden>
@@ -451,7 +455,7 @@
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="config.js"></script>
 <script src="vendor/supabase-2.117.3.js"></script>
-<script src="purgo.js?v=097dabe590"></script>
+<script src="purgo.js?v=4147de26ac"></script>
 <script src="measure.js?v=f88bc2a42d"></script>
 <script src="portfolio.js?v=704c4911e9"></script>
 <script src="mail.js?v=f20b2f8ea4"></script>
@@ -463,6 +467,6 @@
 <script src="today.js?v=c2c82dfe9e"></script>
 <script src="growth.js?v=8f76452283"></script>
 <script src="portal.js?v=4afff4439d"></script>
-<script src="letters.js?v=6bd7d73ab1"></script>
+<script src="letters.js?v=e78dab31c1"></script>
 </body>
 </html>

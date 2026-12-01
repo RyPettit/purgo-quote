@@ -1,4 +1,4 @@
--- Purgō: intro letters (Letters page, wording in Admin → Intro letters). Run after messages.sql and growth.sql. Safe to re-run:
+-- Purgō: intro letters (Marketing → Intro letters; wording in Admin → Intro letters). Run after messages.sql and growth.sql. Safe to re-run:
 -- it never overwrites wording, people or signatures you've edited.
 --
 -- Staff type in a company, contact, email and industry; the Portal makes a one-page letter (PDF, on the letterhead,
