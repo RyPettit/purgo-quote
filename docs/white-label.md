@@ -15,6 +15,7 @@ payments, reminders, email), which can later be set up for any trade business un
 ## Done
 - `business_profile` and `message_templates` (appointment reminder, payment reminders), editable in Admin → Reminders.
 - Per-customer choice of how reminders arrive (`accounts.remind_by`: email, text, both, none).
+- Intro letters: wording per industry, signers and the letter footer are all data (`letter_industries`, `letter_signers`, `business_profile`).
 - Text messages through a choice of provider (`_shared/sms.ts`), with the sender name in `business_profile.sms_sender`.
 
 ## Still hard-coded (to move into settings over time)

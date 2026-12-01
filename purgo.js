@@ -1069,7 +1069,7 @@ const round2 = n => Math.round((+n||0)*100)/100;
   document.addEventListener('visibilitychange', start);
   start();
 })();
-const VIEWS = ['login','home','today','accounts','jobs','invoices','quote','quotes','portfolio','portal','admin','measure'];
+const VIEWS = ['login','home','today','accounts','jobs','invoices','quote','quotes','portfolio','portal','letters','admin','measure'];
 // the account the open quote belongs to (set when starting a quote from an account, or by the database on save)
 let quoteAccount = null;
 function setQuoteAccount(id, name, no){
@@ -1094,7 +1094,7 @@ function syncEditing(){
   const s = $('saveQ'); if(s) s.textContent = editing ? 'Update quote' : 'Save quote';
 }
 /* ---------- Admin: a settings menu, each section opened on its own (#admin/<section>) ---------- */
-const ADMIN_SECS = {business:'Your business', pricing:'Prices and costs', email:'Email', invoicing:'Invoicing and payments', reminders:'Customer messages', growth:'Reviews & repeat work', staff:'Staff'};
+const ADMIN_SECS = {business:'Your business', pricing:'Prices and costs', email:'Email', invoicing:'Invoicing and payments', reminders:'Customer messages', growth:'Reviews & repeat work', letters:'Intro letters', staff:'Staff'};
 let adminSec = '';
 function adminOpen(sec){
   sec = ADMIN_SECS[sec] ? sec : '';
@@ -1113,6 +1113,7 @@ function adminOpen(sec){
   if(sec==='reminders' && typeof REMINDERS!=='undefined') REMINDERS.renderAdmin();
   if(sec==='business' && typeof REMINDERS!=='undefined') REMINDERS.renderBusiness();
   if(sec==='growth' && typeof GROWTH!=='undefined') GROWTH.renderAdmin();
+  if(sec==='letters' && typeof LETTERS!=='undefined') LETTERS.renderAdmin();
 }
 document.querySelectorAll('#admHome [data-sec]').forEach(b=> b.onclick = ()=>{ location.hash = '#admin/' + b.dataset.sec; });
 $('admBack').onclick = ()=>{ location.hash = '#admin'; };
@@ -1140,6 +1141,7 @@ function show(view, sub){
   if(view==='admin') adminOpen(sub);
   if(view==='home' && typeof HOME!=='undefined') HOME.onShow();
   if(view==='today' && typeof TODAY!=='undefined') TODAY.onShow();
+  if(view==='letters' && typeof LETTERS!=='undefined') LETTERS.onShow();
   window.scrollTo(0,0);
 }
 document.querySelectorAll('.nav button[data-view]').forEach(b=> b.onclick = ()=>{

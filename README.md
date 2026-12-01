@@ -31,6 +31,8 @@ change prices.
 | `reminders.js` | Admin → Reminders: business details used in customer messages, and the editable automatic messages (appointment reminder the day before, payment reminders) |
 | `supabase/messages.sql` | Business details, message templates, appointment reminders (sent by the reminders function every 10 minutes). Run after reminders.sql. |
 | `supabase/functions/reminders` | Sends tomorrow's appointment reminders after the set time, and test messages from Admin → Reminders |
+| `letters.js` | Letters: intro letters and emails. Type in a company, contact, email and industry; it makes a one-page letter on the letterhead (PDF, signed) and an email, sends both from the connected mailbox and logs it on the account. Admin → Intro letters: each industry's wording, who letters come from (with signatures) and the letter footer |
+| `supabase/intro-letters.sql` | Intro letter wording per industry, people letters come from, letters sent, letter footer details. Run after messages.sql and growth.sql. Safe to re-run. |
 | `docs/white-label.md` | How to build so the Portal can be set up for any trade business, and what's still hard-coded |
 | `today.js` | Today: the day's jobs on a phone, with directions, call, notes, done or skipped (with a reason) and before/after photos; works without signal |
 | `supabase/today.sql` | Skip reasons on visits, and the visit photos table and private visit-photos bucket |
