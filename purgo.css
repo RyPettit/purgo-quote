@@ -350,7 +350,7 @@ section.card.pf-price{background:var(--brand);color:var(--brand-ink);border-colo
 /* customer quote document (always light, prints cleanly) */
 .pf-qdoc{background:#fff;color:#132f47;border:1px solid var(--line);border-radius:10px;max-width:960px;margin:16px auto 0;overflow:hidden}
 .pf-q-band{background:#132f47;color:#fff;padding:24px 30px;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
-.pf-q-sub{color:#c6e1ef;font-size:.85rem;margin-top:4px}
+.pf-q-band .pf-q-sub{color:#c6e1ef;font-size:.85rem;margin-top:4px}
 .pf-q-meta{text-align:right;font-size:.85rem;color:#c6e1ef}.pf-q-meta b{display:block;color:#fff;font-size:1.15rem}
 .pf-q-body{padding:24px 30px}
 .pf-q-body h3{font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;color:#53708a;margin:20px 0 8px}
