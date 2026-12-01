@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Purgō Portal">
 <link rel="preload" href="fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="purgo.css?v=c327a63320">
+<link rel="stylesheet" href="purgo.css?v=c5552469d7">
 </head>
 <body>
 <header class="topbar">
@@ -103,6 +103,7 @@
         </div>
         <div class="svc-body fields">
           <p class="hint wide qacc" id="qAcc" hidden></p>
+          <div class="wide enq" id="qEnq" hidden></div>
           <label class="f wide">Address<input id="addr" autocomplete="off" placeholder="Type a postcode, or a saved customer or address"><div class="sugg" id="addrSugg" hidden></div></label>
           <label class="f">Postcode<input id="pc" autocomplete="off" placeholder="e.g. HU13 0ET"><div class="sugg" id="pcSugg" hidden></div></label>
           <label class="f">Customer / site name<input id="cust"></label>
@@ -409,6 +410,7 @@
     <button type="button" data-sec="reminders"><span class="at"><b>Customer messages</b><small>Booking confirmations, reminders, skipped visits, invoices and thank-yous, by email and text</small></span><span class="ch">›</span></button>
     <button type="button" data-sec="growth"><span class="at"><b>Reviews & repeat work</b><small>Review requests, "due again" prompts and win-backs</small></span><span class="ch">›</span></button>
     <button type="button" data-sec="letters"><span class="at"><b>Intro letters</b><small>Letter and email wording for each industry, who letters come from and their signatures</small></span><span class="ch">›</span></button>
+    <button type="button" data-sec="website"><span class="at"><b>Website enquiries</b><small>Quote requests from purgo-clean.com, and the key the website uses to send them</small></span><span class="ch">›</span></button>
     <button type="button" data-sec="staff"><span class="at"><b>Staff</b><small>Who can log in, and switching people off</small></span><span class="ch">›</span></button>
   </nav>
   <div class="admin-grid adm-sec" data-sec="business" hidden><section class="card" id="bizCard"></section></div>
@@ -443,6 +445,7 @@
   <div class="admin-grid adm-sec" data-sec="reminders" hidden><section class="card" id="remCard"></section></div>
   <div class="admin-grid adm-sec" data-sec="growth" hidden><section class="card" id="growCard"></section></div>
   <div class="admin-grid adm-sec" data-sec="letters" hidden><section class="card" id="letCard"></section></div>
+  <div class="admin-grid adm-sec" data-sec="website" hidden><section class="card" id="webCard"></section></div>
   <div class="admin-grid adm-sec" data-sec="staff" hidden>
   <section class="card">
     <h2>Staff</h2>
@@ -455,10 +458,10 @@
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="config.js"></script>
 <script src="vendor/supabase-2.117.3.js"></script>
-<script src="purgo.js?v=e834bd0611"></script>
+<script src="purgo.js?v=962a949b7b"></script>
 <script src="measure.js?v=f88bc2a42d"></script>
 <script src="portfolio.js?v=704c4911e9"></script>
-<script src="mail.js?v=f20b2f8ea4"></script>
+<script src="mail.js?v=e43fa343f8"></script>
 <script src="accounts.js?v=e22525f38e"></script>
 <script src="jobs.js?v=4240977ba5"></script>
 <script src="invoices.js?v=1727c81c66"></script>
@@ -467,6 +470,7 @@
 <script src="today.js?v=c2c82dfe9e"></script>
 <script src="growth.js?v=8f76452283"></script>
 <script src="portal.js?v=4afff4439d"></script>
+<script src="website.js?v=afe6545b23"></script>
 <script src="letters.js?v=e78dab31c1"></script>
 </body>
 </html>

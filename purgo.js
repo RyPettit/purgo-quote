@@ -811,6 +811,8 @@ function snapshot(){
   return out;
 }
 function restore(s){
+  // a website enquiry's draft only fills in what the customer told us: start it from a blank form
+  if(s.source==='website' && !s.pricedWith){ const r = refStr, pr = pricing, n = quoteNo; $('newJob').click(); refStr = r; pricing = pr; quoteNo = n; }
   ctype = s.ctype||'res';
   document.querySelectorAll('#ctype button').forEach(x=>x.classList.toggle('on', x.dataset.v===ctype));
   $('comBox').hidden = ctype!=='com';
@@ -1098,9 +1100,10 @@ const isNetErr = e => !navigator.onLine || /fetch|network|Failed to fetch|Load f
 function syncEditing(){
   const b = $('saveCopy'); if(b) b.hidden = !editing;
   const s = $('saveQ'); if(s) s.textContent = editing ? 'Update quote' : 'Save quote';
+  if(typeof WEBSITE!=='undefined') WEBSITE.showForQuote(editing && editing.id);
 }
 /* ---------- Admin: a settings menu, each section opened on its own (#admin/<section>) ---------- */
-const ADMIN_SECS = {business:'Your business', pricing:'Prices and costs', email:'Email', invoicing:'Invoicing and payments', reminders:'Customer messages', growth:'Reviews & repeat work', letters:'Intro letters', staff:'Staff'};
+const ADMIN_SECS = {business:'Your business', pricing:'Prices and costs', email:'Email', invoicing:'Invoicing and payments', reminders:'Customer messages', growth:'Reviews & repeat work', letters:'Intro letters', website:'Website enquiries', staff:'Staff'};
 let adminSec = '';
 function adminOpen(sec){
   sec = ADMIN_SECS[sec] ? sec : '';
@@ -1120,6 +1123,7 @@ function adminOpen(sec){
   if(sec==='business' && typeof REMINDERS!=='undefined') REMINDERS.renderBusiness();
   if(sec==='growth' && typeof GROWTH!=='undefined') GROWTH.renderAdmin();
   if(sec==='letters' && typeof LETTERS!=='undefined') LETTERS.renderAdmin();
+  if(sec==='website' && typeof WEBSITE!=='undefined') WEBSITE.renderAdmin();
 }
 document.querySelectorAll('#admHome [data-sec]').forEach(b=> b.onclick = ()=>{ location.hash = '#admin/' + b.dataset.sec; });
 $('admBack').onclick = ()=>{ location.hash = '#admin'; };
@@ -1437,6 +1441,7 @@ async function loadQuotes(){
     const {data, error} = await sb.from('quotes').select(sel).order('created_at', {ascending:false}).limit(500);
     if(error) throw error;
     quotes = data; quotesLoaded = true; LS.set('purgoQuotes', quotes);
+    if(typeof WEBSITE!=='undefined') await WEBSITE.loadTags();
     quotesErr = '';
   }catch(e){ if(!quotesLoaded) quotes = LS.get('purgoQuotes', []); quotesErr = isNetErr(e) ? 'Could not reach the server, so this is the copy saved on this device.' : ('Could not load saved quotes: ' + (e.message||e)); }
   quotesLoading = false;
@@ -1458,7 +1463,7 @@ function renderQuoteList(){
     const prof = ROLE==='admin' ? (qc ? `<small style="display:block;color:var(--muted);font-size:.72rem">${gbp(qc.profit)} · ${qc.margin}%</small>` : `<small style="display:block;color:var(--muted);font-size:.72rem">open for profit</small>`) : '';
     const status = x.queued ? '<span class="pill queued">Waiting</span>' :
       `<select data-status="${x.id}" aria-label="Status">${['draft','sent','accepted','declined'].map(s=>`<option value="${s}" ${s===x.status?'selected':''}>${s[0].toUpperCase()+s.slice(1)}</option>`).join('')}</select>`;
-    return `<div class="qitem"><div class="m"><b>${esc(x.customer||x.address||x.ref)}</b><small>${esc(x.address||'')}${x.postcode?' · '+esc(x.postcode):''}</small>${x.status==='sent' && x.follow_up_at ? `<small class="fu-next">${new Date(x.follow_up_at)<=new Date() ? 'Follow-up due' : 'Follow up '+fmtDay(x.follow_up_at)}${x.follow_up_count?` · followed up ${x.follow_up_count}×`:''}</small>` : ''}${x.status==='accepted' && acceptedNames(x) ? `<small class="fu-next ok">Accepted only: ${esc(acceptedNames(x).join(', '))} · ${gbp(x.accepted_total)}${x.accepted_name?' (online, '+esc(x.accepted_name)+')':''}</small>` : x.accepted_name ? `<small class="fu-next ok">Accepted online by ${esc(x.accepted_name)}</small>` : x.viewed_at && x.status==='sent' ? `<small class="fu-next">Customer opened it ${fmtDay(x.viewed_at)}</small>` : ''}<small>${x.quote_no ? noLabel(x.quote_no) : 'Number given on upload'} · ${x.created_at?new Date(x.created_at).toLocaleDateString('en-GB'):''} · ${esc(x.created_by_name||'')}</small></div>${status}<div class="v">${gbp(x.total||0)}${prof}</div><div class="qacts">${!x.queued && (x.status==='sent'||x.status==='accepted') && optionsOf(x).sections.length>1 ? `<button class="btn sm" type="button" data-accwork="${x.id}">${x.status==='accepted'?'Accepted work':'Part accept'}</button>` : ''}<button class="btn sm" type="button" ${x.queued?`data-openq-local="${esc(x.ref)}"`:`data-openq="${x.id}"`}>Open</button>${x.queued ? `<button class="btn sm del" type="button" data-delq-local="${esc(x.ref)}">Delete</button>` : (ROLE==='admin' ? `<button class="btn sm del" type="button" data-delq="${x.id}">Delete</button>` : '')}</div></div>`;
+    return `<div class="qitem"><div class="m"><b>${esc(x.customer||x.address||x.ref)}</b>${!x.queued && typeof WEBSITE!=='undefined' ? WEBSITE.tag(x.id) : ''}<small>${esc(x.address||'')}${x.postcode?' · '+esc(x.postcode):''}</small>${x.status==='sent' && x.follow_up_at ? `<small class="fu-next">${new Date(x.follow_up_at)<=new Date() ? 'Follow-up due' : 'Follow up '+fmtDay(x.follow_up_at)}${x.follow_up_count?` · followed up ${x.follow_up_count}×`:''}</small>` : ''}${x.status==='accepted' && acceptedNames(x) ? `<small class="fu-next ok">Accepted only: ${esc(acceptedNames(x).join(', '))} · ${gbp(x.accepted_total)}${x.accepted_name?' (online, '+esc(x.accepted_name)+')':''}</small>` : x.accepted_name ? `<small class="fu-next ok">Accepted online by ${esc(x.accepted_name)}</small>` : x.viewed_at && x.status==='sent' ? `<small class="fu-next">Customer opened it ${fmtDay(x.viewed_at)}</small>` : ''}<small>${x.quote_no ? noLabel(x.quote_no) : 'Number given on upload'} · ${x.created_at?new Date(x.created_at).toLocaleDateString('en-GB'):''} · ${esc(x.created_by_name||'')}</small></div>${status}<div class="v">${gbp(x.total||0)}${prof}</div><div class="qacts">${!x.queued && (x.status==='sent'||x.status==='accepted') && optionsOf(x).sections.length>1 ? `<button class="btn sm" type="button" data-accwork="${x.id}">${x.status==='accepted'?'Accepted work':'Part accept'}</button>` : ''}<button class="btn sm" type="button" ${x.queued?`data-openq-local="${esc(x.ref)}"`:`data-openq="${x.id}"`}>Open</button>${x.queued ? `<button class="btn sm del" type="button" data-delq-local="${esc(x.ref)}">Delete</button>` : (ROLE==='admin' ? `<button class="btn sm del" type="button" data-delq="${x.id}">Delete</button>` : '')}</div></div>`;
   }).join('') : `<p class="hint">${quotesLoading && !quotes.length ? 'Loading saved quotes…' : quotes.length ? 'No quotes match the search or filters above.' : quotesErr ? '' : 'No saved quotes yet. Quotes appear here once someone saves one.'}</p>`;
   if(quotesErr) $('qList').insertAdjacentHTML('afterbegin', `<p class="note w">${esc(quotesErr)} <button class="btn sm" type="button" onclick="loadQuotes()">Try again</button></p>`);
 }

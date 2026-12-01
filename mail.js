@@ -169,7 +169,7 @@ const MAIL = (()=>{
   }
 
   /* ---------- notification bell ---------- */
-  const ICON = {quote_accepted:'✓', quote_declined:'✕', quote_question:'?', email_in:'✉', invoice_paid:'£', feedback:'★', repeat_yes:'↻'};
+  const ICON = {quote_accepted:'✓', quote_declined:'✕', quote_question:'?', email_in:'✉', invoice_paid:'£', feedback:'★', repeat_yes:'↻', website_enquiry:'⌂'};
   function bellUI(){
     if($('bell')) return;
     const u = $('tbUser'); if(!u) return;
@@ -198,7 +198,8 @@ const MAIL = (()=>{
     if(!x) return;
     $('bellPanel').hidden = true;
     if(!x.read_at){ x.read_at = new Date().toISOString(); drawBadge(); sb.from('notifications').update({read_at:x.read_at, read_by_name:ME.name}).eq('id', x.id).then(()=>{}); }
-    if(x.account_id && typeof ACCOUNTS!=='undefined'){ try{ sessionStorage.setItem('acTab', JSON.stringify({id:x.account_id, tab:'comms'})); }catch(e){} ACCOUNTS.open(x.account_id); }
+    if(x.kind==='website_enquiry' && x.quote_id){ const b = document.createElement('button'); b.dataset.openq = x.quote_id; b.hidden = true; document.body.appendChild(b); b.click(); b.remove(); }
+    else if(x.account_id && typeof ACCOUNTS!=='undefined'){ try{ sessionStorage.setItem('acTab', JSON.stringify({id:x.account_id, tab:'comms'})); }catch(e){} ACCOUNTS.open(x.account_id); }
     else if(x.quote_id){ const b = document.createElement('button'); b.dataset.openq = x.quote_id; b.hidden = true; document.body.appendChild(b); b.click(); b.remove(); }
   }
   async function loadNotes(){
