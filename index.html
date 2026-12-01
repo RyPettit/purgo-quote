@@ -28,6 +28,7 @@
       <button type="button" data-view="quote">Quote</button>
       <button type="button" data-view="quotes">Saved quotes</button>
       <button type="button" data-view="portfolio">Portfolios</button>
+      <button type="button" data-view="letters">Letters</button>
       <button type="button" data-view="measure" class="measure-only">Measure</button>
       <button type="button" data-view="admin" class="admin-only">Admin</button>
     </nav>
@@ -311,6 +312,8 @@
 <!-- CUSTOMER PORTAL (filled by portal.js?v=4afff4439d) -->
 <main id="view-portal" class="wrap" hidden></main>
 
+<main id="view-letters" class="wrap" hidden></main>
+
 <!-- MEASURE (dev) -->
 <main id="view-measure" class="wrap" hidden>
   <div class="viewbar"><div><h2 class="vtitle">Measure <span class="tag">Test</span></h2><p class="sub">Put the cross on the customer's house, choose the property type, then press AI outline. Drag the dots to correct it; the figures update as you go.</p></div>
@@ -401,6 +404,7 @@
     <button type="button" data-sec="invoicing"><span class="at"><b>Invoicing and payments</b><small>Payment terms, bank details, VAT, card payments and Sage</small></span><span class="ch">›</span></button>
     <button type="button" data-sec="reminders"><span class="at"><b>Customer messages</b><small>Booking confirmations, reminders, skipped visits, invoices and thank-yous, by email and text</small></span><span class="ch">›</span></button>
     <button type="button" data-sec="growth"><span class="at"><b>Reviews & repeat work</b><small>Review requests, "due again" prompts and win-backs</small></span><span class="ch">›</span></button>
+    <button type="button" data-sec="letters"><span class="at"><b>Intro letters</b><small>Letter and email wording for each industry, who letters come from and their signatures</small></span><span class="ch">›</span></button>
     <button type="button" data-sec="staff"><span class="at"><b>Staff</b><small>Who can log in, and switching people off</small></span><span class="ch">›</span></button>
   </nav>
   <div class="admin-grid adm-sec" data-sec="business" hidden><section class="card" id="bizCard"></section></div>
@@ -434,6 +438,7 @@
   <div class="admin-grid adm-sec" data-sec="invoicing" hidden><section class="card" id="invCard"></section></div>
   <div class="admin-grid adm-sec" data-sec="reminders" hidden><section class="card" id="remCard"></section></div>
   <div class="admin-grid adm-sec" data-sec="growth" hidden><section class="card" id="growCard"></section></div>
+  <div class="admin-grid adm-sec" data-sec="letters" hidden><section class="card" id="letCard"></section></div>
   <div class="admin-grid adm-sec" data-sec="staff" hidden>
   <section class="card">
     <h2>Staff</h2>
@@ -446,7 +451,7 @@
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="config.js"></script>
 <script src="vendor/supabase-2.117.3.js"></script>
-<script src="purgo.js?v=d965aa7686"></script>
+<script src="purgo.js?v=097dabe590"></script>
 <script src="measure.js?v=f88bc2a42d"></script>
 <script src="portfolio.js?v=704c4911e9"></script>
 <script src="mail.js?v=f20b2f8ea4"></script>
@@ -458,5 +463,6 @@
 <script src="today.js?v=c2c82dfe9e"></script>
 <script src="growth.js?v=8f76452283"></script>
 <script src="portal.js?v=4afff4439d"></script>
+<script src="letters.js?v=6bd7d73ab1"></script>
 </body>
 </html>
