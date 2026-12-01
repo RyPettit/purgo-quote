@@ -344,6 +344,21 @@ export function defaultMessage(L: Loaded, sender = "Purgō") {
   return `${n ? `Hi ${n},` : "Hello,"}\n\nThank you for choosing Purgō. Your invoice ${invLabel(L.inv.invoice_no)} for ${gbp(L.inv.total)} is below${due > 0 ? `, due by ${fmtD(L.inv.due_date)}` : ""}.\n\n${due > 0 ? (stripeConfigured() ? "You can pay online by card using the button, or by bank transfer using the details below." : "You can pay by bank transfer using the details below.") + "\n\n" : ""}If you have any questions, give us a call on 07930 877034.\n\nKind regards,\n${sender}`;
 }
 
+// the invoice email's wording: the editable template in Admin → Reminders (invoice_email), else the built-in text
+async function invoiceWording(db: Db, L: Loaded, sender?: string) {
+  const ref = invLabel(L.inv.invoice_no), fallback = { subject: `Your Purgō invoice ${ref}`, message: defaultMessage(L, sender) };
+  try {
+    const t = await getTemplate(db, "invoice_email");
+    if (!t || !t.body) return fallback;
+    const due = r2(L.inv.total - L.inv.paid), biz = await getBusiness(db);
+    const { data: a } = await db.from("accounts").select("name,kind").eq("id", L.inv.account_id).maybeSingle();
+    const vars = { ...businessVars(biz), first_name: firstName(a?.name || L.inv.bill_name, a?.kind, L.inv.bill_name), customer_name: L.inv.bill_name || a?.name || "",
+      invoice_no: ref, total: gbp(L.inv.total), amount_due: gbp(due), due_date: fmtD(L.inv.due_date), due_text: due > 0 && L.inv.due_date ? `, due by ${fmtD(L.inv.due_date)}` : "",
+      how_to_pay: due > 0 ? (stripeConfigured() ? "You can pay online by card using the button, or by bank transfer using the details below." : "You can pay by bank transfer using the details below.") : "" };
+    return { subject: fill(t.subject || fallback.subject, vars), message: fill(t.body, vars) };
+  } catch { return fallback; }
+}
+
 // email an invoice from the Purgō mailbox and log it on the account
 async function sendInvoice(db: Db, invoiceId: string, o: { to?: string[]; cc?: string[]; subject?: string; message?: string; by?: { id: string | null; name: string } }) {
   const L = await loadInvoice(db, { id: invoiceId });
@@ -358,8 +373,9 @@ async function sendInvoice(db: Db, invoiceId: string, o: { to?: string[]; cc?: s
   if (!to.length) throw new Error("There's no email address for this customer.");
   const link = `${PORTAL()}/i?t=${L.inv.share_token}`;
   const ref = invLabel(L.inv.invoice_no);
-  const message = (o.message || defaultMessage(L, o.by?.name)).trim();
-  const subject = o.subject || `Your Purgō invoice ${ref}`;
+  const W = o.message && o.subject ? null : await invoiceWording(db, L, o.by?.name);
+  const message = (o.message || W!.message).trim();
+  const subject = o.subject || W!.subject;
   const sent = await trySend(db, { fromName: "Purgō", to, cc: o.cc || [], subject, html: emailHtml(L, message, link),
     text: `${message}\n\nView${stripeConfigured() ? " and pay" : ""} online: ${link}\n\n${invoiceText(L)}` });
   if (!sent) throw new Error("Email isn't connected to the Portal yet (Admin → Email).");
@@ -610,7 +626,8 @@ Deno.serve(async (req) => {
       const id = String(body.invoiceId || "");
       const L = UUID.test(id) ? await loadInvoice(db, { id }) : null;
       if (!L) return reply({ error: "Unknown invoice" }, 400);
-      return reply({ message: defaultMessage(L, me.name), subject: `Your Purgō invoice ${invLabel(L.inv.invoice_no)}`, link: `${PORTAL()}/i?t=${L.inv.share_token}`, cardPay: stripeConfigured() });
+      const W = await invoiceWording(db, L, me.name);
+      return reply({ message: W.message, subject: W.subject, link: `${PORTAL()}/i?t=${L.inv.share_token}`, cardPay: stripeConfigured() });
     }
 
     return reply({ error: "Unknown action" }, 400);

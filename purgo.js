@@ -1094,7 +1094,7 @@ function syncEditing(){
   const s = $('saveQ'); if(s) s.textContent = editing ? 'Update quote' : 'Save quote';
 }
 /* ---------- Admin: a settings menu, each section opened on its own (#admin/<section>) ---------- */
-const ADMIN_SECS = {business:'Your business', pricing:'Prices and costs', email:'Email', invoicing:'Invoicing and payments', reminders:'Reminders', growth:'Reviews & repeat work', staff:'Staff'};
+const ADMIN_SECS = {business:'Your business', pricing:'Prices and costs', email:'Email', invoicing:'Invoicing and payments', reminders:'Customer messages', growth:'Reviews & repeat work', staff:'Staff'};
 let adminSec = '';
 function adminOpen(sec){
   sec = ADMIN_SECS[sec] ? sec : '';
