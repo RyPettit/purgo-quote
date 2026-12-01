@@ -25,8 +25,7 @@
       <button type="button" data-view="accounts">Accounts</button>
       <button type="button" data-view="jobs">Jobs</button>
       <button type="button" data-view="invoices">Invoices</button>
-      <button type="button" data-view="quote">Quote</button>
-      <button type="button" data-view="quotes">Saved quotes</button>
+      <button type="button" data-view="quotes">Quotes</button>
       <button type="button" data-view="portfolio">Portfolios</button>
       <button type="button" data-view="marketing">Marketing</button>
       <button type="button" data-view="measure" class="measure-only">Measure</button>
@@ -82,6 +81,7 @@
 <main id="view-quote" class="wrap" hidden>
   <div class="viewbar">
     <div>
+      <button class="linkbtn" type="button" id="qBackList">← All quotes</button>
       <h2 class="vtitle">Quote <span class="ref-inline" id="qrefTop"></span></h2>
       <p class="sub">Base HU4 7BJ · ancillary labour £<span data-r="labour">30</span>/hr per worker</p>
     </div>
@@ -280,8 +280,8 @@
 
 <!-- SAVED QUOTES -->
 <main id="view-quotes" class="wrap" hidden>
-  <div class="viewbar"><div><h2 class="vtitle">Saved quotes</h2><p class="sub" id="qSub"></p></div>
-    <div class="vb-actions"><button class="btn" type="button" id="qRefresh">Refresh</button></div></div>
+  <div class="viewbar"><div><h2 class="vtitle">Quotes</h2><p class="sub" id="qSub"></p></div>
+    <div class="vb-actions"><button class="btn" type="button" id="qRefresh">Refresh</button><button class="btn" type="button" id="qCarry" hidden>Carry on with current quote</button><button class="btn pri" type="button" id="qNew">New quote</button></div></div>
   <section class="card fu-card" id="fuCard" hidden>
     <h2>Follow up today</h2>
     <p class="hint">Quotes marked Sent that are due a chase. After you've spoken to them, press Followed up and the next reminder is set.</p>
@@ -455,7 +455,7 @@
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="config.js"></script>
 <script src="vendor/supabase-2.117.3.js"></script>
-<script src="purgo.js?v=4147de26ac"></script>
+<script src="purgo.js?v=e834bd0611"></script>
 <script src="measure.js?v=f88bc2a42d"></script>
 <script src="portfolio.js?v=704c4911e9"></script>
 <script src="mail.js?v=f20b2f8ea4"></script>
@@ -463,7 +463,7 @@
 <script src="jobs.js?v=4240977ba5"></script>
 <script src="invoices.js?v=1727c81c66"></script>
 <script src="reminders.js?v=786eee3739"></script>
-<script src="home.js?v=8caa1a5104"></script>
+<script src="home.js?v=abe276cebe"></script>
 <script src="today.js?v=c2c82dfe9e"></script>
 <script src="growth.js?v=8f76452283"></script>
 <script src="portal.js?v=4afff4439d"></script>

@@ -997,6 +997,12 @@ $('copyQ').onclick = async ()=>{
     catch(e2){ const r = document.createRange(); r.selectNodeContents($('qPreview')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); done('Selected. Press copy on your keyboard.'); }
   }
 };
+// Quotes tab: the saved list, with New quote (a blank form) and, while one's in progress, a way back to it
+function quoteInProgress(){ const o = last || calc(); return !!(editing || o.sub>0 || $('cust').value.trim() || $('addr').value.trim()); }
+function syncQuoteBtns(){ const b = $('qCarry'); if(!b) return; const on = quoteInProgress(); b.hidden = !on; if(on){ const c = $('cust').value.trim(); b.textContent = editing ? `Back to ${fullRef()}` : `Back to unsaved quote${c ? ' – ' + c : ''}`; } }
+$('qNew').onclick = ()=>{ $('newJob').click(); show('quote'); };
+$('qCarry').onclick = ()=> show('quote');
+$('qBackList').onclick = ()=> show('quotes');
 $('newJob').onclick = ()=>{
   ['cust','addr','pc','phone','email','jobNotes','gtRepD','cxOtherD','milesOv'].forEach(id=>$(id).value='');
   ['adj','gtM','gtGuard','gtFas','gtRep','wnCount','wnCons','wnOwn','cxOther','coPerm','otherCost'].forEach(id=>$(id).value=0); DISC.forEach(([k])=>{ $('ds'+k+'V').value=0; $('ds'+k+'T').value='pct'; $('ds'+k+'R').value=''; }); $('wnPrice').value='builder'; $('wnFreq').value='4'; ramsTouched = false;
@@ -1127,12 +1133,12 @@ function show(view, sub){
   if(view==='measure' && !window.PURGO_MEASURE) view = 'quote';
   if(!ME && view!=='login') view = 'login';
   VIEWS.forEach(v=> $('view-'+v).hidden = v!==view);
-  document.querySelectorAll('.nav button[data-view]').forEach(b=>b.classList.toggle('on', b.dataset.view===view));
+  document.querySelectorAll('.nav button[data-view]').forEach(b=>b.classList.toggle('on', b.dataset.view===view || (view==='quote' && b.dataset.view==='quotes')));
   $('nav').hidden = !ME || ROLE==='customer'; $('tbUser').hidden = !ME;
   $('net').hidden = ROLE==='customer';
   const want = '#' + view + (view==='admin' && ADMIN_SECS[sub] ? '/' + sub : '');
   if(view!=='login' && location.hash!==want) history.replaceState(null,'',want);
-  if(view==='quotes') loadQuotes();
+  if(view==='quotes'){ loadQuotes(); syncQuoteBtns(); }
   if(view==='portfolio' && typeof PORTFOLIO!=='undefined') PORTFOLIO.onShow();
   if(view==='portal' && typeof PORTAL!=='undefined') PORTAL.onShow();
   if(view==='accounts' && typeof ACCOUNTS!=='undefined') ACCOUNTS.onShow();
@@ -1516,7 +1522,7 @@ const dueQuotes = () => quotes.filter(q=>q.status==='sent' && q.follow_up_at && 
 function renderFollowUps(){
   const due = dueQuotes();
   const nav = document.querySelector('.nav button[data-view="quotes"]');
-  if(nav) nav.innerHTML = 'Saved quotes' + (due.length ? ` <span class="fu-badge" title="${due.length} to follow up">${due.length}</span>` : '');
+  if(nav) nav.innerHTML = 'Quotes' + (due.length ? ` <span class="fu-badge" title="${due.length} to follow up">${due.length}</span>` : '');
   const card = $('fuCard'); if(!card) return;
   card.hidden = !due.length;
   if(!due.length) return;
@@ -1547,7 +1553,7 @@ async function checkFollowUps(announce){
   if(!sb || !ME || !navigator.onLine) return;
   await loadQuotes();
   const n = dueQuotes().length;
-  if(announce && n) flash(`${n} quote${n>1?'s':''} to follow up. See Saved quotes.`);
+  if(announce && n) flash(`${n} quote${n>1?'s':''} to follow up. See Quotes.`);
 }
 document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && ME) checkFollowUps(false); });
 
