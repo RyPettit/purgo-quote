@@ -3,14 +3,14 @@
    Portal makes a one-page letter on the letterhead (PDF, signed by whoever
    it's from) and an email draft, sends both from the connected mailbox,
    opens or finds the account and logs it there.
-   The Letters page is for all staff; the wording, the people letters come
+   Marketing → Intro letters is for all staff; the wording, the people letters come
    from (with their signatures) and the letter footer are in Admin → Intro letters.
    Tables: letter_industries, letter_signers, intro_letters, business_profile (supabase/intro-letters.sql)
    Uses from purgo.js: $, esc, sb, ME, ROLE, flash, isNetErr, loadScript, imgData; MAIL.compose, MAIL.status; ACCOUNTS.open
    ===================================================================== */
 const LETTERS = (()=>{
   let IND = [], SIGN = [], BP = {}, loaded = 0, recent = [];
-  const view = () => $('view-letters');
+  const view = () => $('mkLetters');
 
   async function load(force){
     if(!force && loaded && Date.now() - loaded < 60e3) return;
@@ -157,7 +157,7 @@ const LETTERS = (()=>{
 
   async function onShow(){
     const v = view(); if(!v) return;
-    if(!v.dataset.built){ v.innerHTML = `<div class="viewbar"><div><h2 class="vtitle">Intro letters</h2><p class="sub">Type in who it's for and pick their industry. The Portal writes the letter and the email; check them, then send.</p></div></div><div id="ltMain"><p class="hint">Loading…</p></div>`; v.dataset.built = '1'; }
+    if(!v.dataset.built){ v.innerHTML = `<p class="hint" style="margin:0 0 12px">Type in who it's for and pick their industry. The Portal writes the letter and the email; check them, then send.</p><div id="ltMain"><p class="hint">Loading…</p></div>`; v.dataset.built = '1'; }
     try{ await load(); }catch(e){ $('ltMain').innerHTML = `<p class="note b">Could not load the letter wording: ${esc(isNetErr(e) ? 'no connection' : e.message)}. ${ROLE==='admin' ? 'If this is new, run supabase/intro-letters.sql.' : ''}</p>`; return; }
     if($('ltForm')){ loadRecent(); return; }
     const inds = IND.filter(x => x.active), signs = SIGN.filter(x => x.active);
@@ -271,7 +271,7 @@ const LETTERS = (()=>{
     c.innerHTML = `<h2>Intro letters</h2><p class="hint">Loading…</p>`;
     try{ await load(true); }catch(e){ c.innerHTML = `<h2>Intro letters</h2><p class="note b">${esc(e.message)}. If this is new, run supabase/intro-letters.sql in Supabase.</p>`; return; }
     c.innerHTML = `<h2>Intro letters</h2>
-      <p class="hint">The wording behind the Letters page. Words in {braces} are filled in for each letter: {company}, {company_possessive} ("MyPad’s", or "your" when there's no company), {greeting} ("Hi Jack,"), {signer_name}, {signer_first}, {signer_phone}, {signer_email}, {business_name}. In emails, {referral} becomes "… kindly passed on your details and suggested we get in touch." (or nothing), and {introduced_by} in the subject becomes " – introduced by …". In letters, a blank line starts a new paragraph, a line starting "- " is a bullet point and **words** are bold.</p>
+      <p class="hint">The wording behind Marketing → Intro letters. Words in {braces} are filled in for each letter: {company}, {company_possessive} ("MyPad’s", or "your" when there's no company), {greeting} ("Hi Jack,"), {signer_name}, {signer_first}, {signer_phone}, {signer_email}, {business_name}. In emails, {referral} becomes "… kindly passed on your details and suggested we get in touch." (or nothing), and {introduced_by} in the subject becomes " – introduced by …". In letters, a blank line starts a new paragraph, a line starting "- " is a bullet point and **words** are bold.</p>
       <h3 style="margin-top:18px">Who letters come from</h3>
       <div id="lsList"></div>
       <div class="vb-actions" style="justify-content:flex-start"><button class="btn sm" type="button" id="lsAdd">Add a person</button></div>
@@ -372,7 +372,7 @@ const LETTERS = (()=>{
           <label class="f">Letter<textarea data-k="letter_body" rows="16">${esc(x.letter_body)}</textarea></label>
           <label class="f">Email subject<input data-k="email_subject" value="${esc(x.email_subject)}"></label>
           <label class="f">Email<textarea data-k="email_body" rows="11">${esc(x.email_body)}</textarea></label>
-          <label class="ck"><input type="checkbox" data-k="active" ${x.active ? 'checked' : ''}> Show on the Letters page</label>
+          <label class="ck"><input type="checkbox" data-k="active" ${x.active ? 'checked' : ''}> Show in Marketing → Intro letters</label>
         </div>
         <p class="hint">${x.updated_by_name ? `Last changed by ${esc(x.updated_by_name)}, ${new Date(x.updated_at).toLocaleDateString('en-GB')}.` : ''}</p>
         <div class="vb-actions" style="justify-content:flex-start"><button class="btn sm pri" type="button" data-lisave>Save</button><button class="btn sm del" type="button" data-lidel>Delete</button></div>

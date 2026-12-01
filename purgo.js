@@ -1069,7 +1069,7 @@ const round2 = n => Math.round((+n||0)*100)/100;
   document.addEventListener('visibilitychange', start);
   start();
 })();
-const VIEWS = ['login','home','today','accounts','jobs','invoices','quote','quotes','portfolio','portal','letters','admin','measure'];
+const VIEWS = ['login','home','today','accounts','jobs','invoices','quote','quotes','portfolio','portal','marketing','admin','measure'];
 // the account the open quote belongs to (set when starting a quote from an account, or by the database on save)
 let quoteAccount = null;
 function setQuoteAccount(id, name, no){
@@ -1141,7 +1141,7 @@ function show(view, sub){
   if(view==='admin') adminOpen(sub);
   if(view==='home' && typeof HOME!=='undefined') HOME.onShow();
   if(view==='today' && typeof TODAY!=='undefined') TODAY.onShow();
-  if(view==='letters' && typeof LETTERS!=='undefined') LETTERS.onShow();
+  if(view==='marketing' && typeof LETTERS!=='undefined') LETTERS.onShow();
   window.scrollTo(0,0);
 }
 document.querySelectorAll('.nav button[data-view]').forEach(b=> b.onclick = ()=>{
