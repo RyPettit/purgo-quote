@@ -140,7 +140,8 @@ async function pushInvoice(db: Db, tok: string, conn: Conn, inv: any) {
   await db.from("invoices").update({ sage_id: sageId, sage_dirty: false, sage_error: null, sage_synced_at: new Date().toISOString() }).eq("id", inv.id);
 }
 
-const PAY_METHOD: Record<string, string> = { card: "CREDIT_DEBIT", bank: "BANK_TRANSFER", cash: "CASH", dd: "BANK_TRANSFER", other: "BANK_TRANSFER" };
+// Sage's payment methods for a UK business: CASH, CHECK, ELECTRONIC, CREDIT_DEBIT, ONLINE_PAYMENT (bank transfers are ELECTRONIC)
+const PAY_METHOD: Record<string, string> = { card: "CREDIT_DEBIT", bank: "ELECTRONIC", cash: "CASH", dd: "ELECTRONIC", other: "ELECTRONIC" };
 async function pushPayment(db: Db, tok: string, conn: Conn, p: any) {
   const { data: inv } = await db.from("invoices").select("id,sage_id,account_id,invoice_no").eq("id", p.invoice_id).maybeSingle();
   if (!inv?.sage_id) return;     // the invoice goes first; the payment follows on the next run
@@ -148,7 +149,7 @@ async function pushPayment(db: Db, tok: string, conn: Conn, p: any) {
   if (!bank) throw new Error("Choose which Sage bank account payments go into (Admin → Invoicing).");
   const contact = await sageContact(db, tok, conn, inv.account_id);
   const body = { contact_payment: {
-    transaction_type_id: "CUSTOMER_RECEIPT", payment_method_id: PAY_METHOD[p.method] || "BANK_TRANSFER", contact_id: contact, bank_account_id: bank,
+    transaction_type_id: "CUSTOMER_RECEIPT", payment_method_id: PAY_METHOD[p.method] || "ELECTRONIC", contact_id: contact, bank_account_id: bank,
     date: p.paid_on, total_amount: r2(p.amount), reference: (p.reference || invLabel(inv.invoice_no)).slice(0, 25),
     allocated_artefacts: [{ artefact_id: inv.sage_id, amount: r2(p.amount) }],
   } };
