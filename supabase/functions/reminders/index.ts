@@ -3,12 +3,13 @@
 //   {action:"test", key, subject, body, phone}  admin -> sends that template, filled with example details, to the signed-in admin
 //                                               (by email, or for a text message to the phone number given)
 //   {action:"status"}                        -> {sms:{configured, provider}}
-//   Also on each run: review requests, "due again" prompts and win-backs (Admin → Reviews & repeat work).
+//   Also on each run: review requests, "due again" prompts and win-backs (Admin → Reviews & repeat work),
+//   and the event messages: booking confirmation / welcome, skipped visit, payment received, invoice by text (see auto-messages.sql).
 // Customers (no login, by the token in their link, see f.html):
 //   {action:"fb_view", token} -> what the page shows · {action:"fb_rate", token, rating, comment} · {action:"fb_google", token}
 //   {action:"mk_reply", token, answer:"yes"|"no", note}
 // Messages come from public.message_templates and public.business_profile (see supabase/messages.sql).
-import { cors, reply, serviceClient, trySend, SIG_HTML, cleanEmails } from "../_shared/gmail.ts";
+import { cors, reply, serviceClient, trySend, SIG_HTML, cleanEmails, getConn } from "../_shared/gmail.ts";
 import { getBusiness, getTemplate, businessVars, fill, firstName, textToHtml, ukNow, longDate, fmtDate, portalUrl } from "../_shared/messages.ts";
 import type { Business } from "../_shared/messages.ts";
 import { sendSms, smsConfigured, smsProvider, ukMobile } from "../_shared/sms.ts";
@@ -218,6 +219,148 @@ async function winBacks(db: Db, M: any, biz: Business, H: Awaited<ReturnType<typ
   return sent;
 }
 
+/* ---------- event messages: booking confirmation / welcome, skipped visit, payment received, invoice by text ----------
+   Each is sent once, on the 10-minute run after the thing happens, between 8am and 8pm (anything later waits for the morning).
+   Bookings, skips and payments from before this was switched on were marked as done in auto-messages.sql. */
+const DEV = () => !/iixqkqkmdholetujuqin/.test(Deno.env.get("SUPABASE_URL") || "");
+const invLabel = (n: number) => `${DEV() ? "DEV-" : ""}INV-${n}`;
+const r2 = (n: number) => Math.round((+n || 0) * 100) / 100;
+const gbp = (n: number) => "£" + r2(n).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const isRegular = (j: any) => !!(j && (j.frequency_weeks || j.monthly || j.round_id));
+const visitLine = (v: any) => { const j = v.jobs || {}; return `• ${SVC[j.service] || j.title || "Your visit"}${j.line ? ` at ${j.line}` : ""}, ${longDate(v.date)}${v.start_time ? `, around ${hm(v.start_time)}` : ""}`; };
+const andList = (a: string[]) => a.length > 1 ? a.slice(0, -1).join(", ") + " and " + a[a.length - 1] : (a[0] || "");
+
+async function bookingConfirmations(db: Db, biz: Business) {
+  const today = ukNow().day, tomorrow = ukNow(1).day;
+  const { data: vs, error } = await db.from("visits")
+    .select("id,date,start_time,confirmed_for,account_id,job_id,jobs(title,service,line,postcode,frequency_weeks,monthly,round_id)")
+    .eq("status", "booked").gt("date", today).order("date").limit(3000);
+  if (error) throw error;
+  const todo = (vs || []).filter(v => v.confirmed_for !== v.date);
+  const mark = (v: any) => db.from("visits").update({ confirmed_for: v.date }).eq("id", v.id);
+  const byAcc = new Map<string, any[]>();
+  for (const v of todo) {
+    const j: any = v.jobs || {};
+    if (!v.account_id || v.date <= tomorrow) { await mark(v); continue; }            // tomorrow's work gets the day-before reminder instead
+    if (isRegular(j)) {
+      if (v.confirmed_for) { await mark(v); continue; }                            // regular work moving with its round: no message
+      const { data: other } = await db.from("visits").select("id").eq("job_id", v.job_id).neq("id", v.id).or("status.eq.done,confirmed_for.not.is.null").limit(1);
+      if (other && other.length) { await mark(v); continue; }                       // only the first visit of a regular job is confirmed
+    }
+    (byAcc.get(v.account_id) || byAcc.set(v.account_id, []).get(v.account_id)!).push(v);
+  }
+  let sent = 0;
+  for (const [accId, list] of byAcc) {
+    const a: any = (await db.from("accounts").select(ACC + ",welcomed_at").eq("id", accId).maybeSingle()).data;
+    if (!a) { for (const v of list) await mark(v); continue; }
+    let key = "booking_confirmation";
+    if (!(a as any).welcomed_at) {
+      const { data: done } = await db.from("visits").select("id").eq("account_id", accId).eq("status", "done").limit(1);
+      const w = await getTemplate(db, "welcome"), ws = await getTemplate(db, "welcome_sms");
+      if (!(done && done.length) && ((w && w.enabled) || (ws && ws.enabled))) key = "welcome";
+      await db.from("accounts").update({ welcomed_at: new Date().toISOString() }).eq("id", accId);
+    }
+    const svcs = [...new Set(list.map(v => SVC[(v.jobs || {}).service] || (v.jobs || {}).title || "your visit"))];
+    const first = list[0], j0 = first.jobs || {};
+    const vars = { ...businessVars(biz), first_name: firstName(a.name, a.kind), customer_name: a.name, date: longDate(first.date), time: timeText(first.start_time),
+      service: andList(svcs).toLowerCase(), address: j0.line || j0.postcode || "", visit_list: list.map(visitLine).join("\n") };
+    const ch = await reach(db, biz, a as Acc, key, vars, key === "welcome" ? "Welcome" : "Booking confirmation", { auto: key, visits: list.map(v => v.id) });
+    for (const v of list) await mark(v);
+    if (ch) sent++;
+  }
+  return sent;
+}
+
+// what the customer is told about why (the crew's own extra notes are never sent); null = don't message
+function skipReason(r: string | null) {
+  const s = String(r || "").toLowerCase();
+  if (s.startsWith("customer cancelled")) return null;
+  if (s.startsWith("no access")) return "we couldn't get access to the property";
+  if (s.startsWith("weather")) return "of the weather";
+  if (s.startsWith("ran out of time")) return "we ran out of time on the day";
+  return "something came up on the day";
+}
+async function skipNotices(db: Db, biz: Business) {
+  const since = new Date(Date.now() - 2 * 864e5).toISOString();
+  const { data: vs } = await db.from("visits").select("id,date,skip_reason,account_id,job_id,jobs(title,service,frequency_weeks,monthly,round_id)")
+    .eq("status", "skipped").is("skip_notice_at", null).gte("skipped_at", since).limit(100);
+  let sent = 0;
+  for (const v of vs || []) {
+    const done = () => db.from("visits").update({ skip_notice_at: new Date().toISOString() }).eq("id", v.id);
+    const reason = skipReason(v.skip_reason), j: any = v.jobs || {};
+    if (!reason || !v.account_id) { await done(); continue; }
+    const { data: a } = await db.from("accounts").select(ACC).eq("id", v.account_id).maybeSingle();
+    if (!a) { await done(); continue; }
+    const svc = (SVC[j.service] || j.title || "visit").toLowerCase();
+    let next = "We'll be in touch shortly to arrange a new date.";
+    if (isRegular(j)) {
+      const { data: nx } = await db.from("visits").select("date").eq("job_id", v.job_id).eq("status", "booked").gt("date", v.date).order("date").limit(1);
+      next = nx && nx[0] ? `Your next ${svc} is booked for ${longDate(nx[0].date)}.` : "We'll see you on our next visit.";
+    }
+    const vars = { ...businessVars(biz), first_name: firstName(a.name, a.kind), customer_name: a.name, service: svc, date: longDate(v.date), reason, next_step: next };
+    const ch = await reach(db, biz, a as Acc, "skipped_visit", vars, "Skipped visit", { auto: "skipped", visit: v.id });
+    await done(); if (ch) sent++;
+  }
+  return sent;
+}
+
+async function paymentThanks(db: Db, biz: Business) {
+  const since = new Date(Date.now() - 3 * 864e5).toISOString();
+  const { data: ps } = await db.from("payments").select("id,invoice_id,account_id,amount").is("thanked_at", null).gte("created_at", since).limit(200);
+  const byInv = new Map<string, any[]>();
+  for (const p of ps || []) (byInv.get(p.invoice_id) || byInv.set(p.invoice_id, []).get(p.invoice_id)!).push(p);
+  let sent = 0;
+  for (const [invId, list] of byInv) {
+    const done = () => db.from("payments").update({ thanked_at: new Date().toISOString() }).in("id", list.map(p => p.id));
+    const { data: i } = await db.from("invoices").select("invoice_no,total,paid,status,account_id,bill_name").eq("id", invId).maybeSingle();
+    const { data: a } = i ? await db.from("accounts").select(ACC).eq("id", i.account_id).maybeSingle() : { data: null };
+    if (!i || !a || i.status === "void") { await done(); continue; }
+    const paid = list.reduce((t, p) => t + (+p.amount || 0), 0), left = r2((+i.total || 0) - (+i.paid || 0));
+    const vars = { ...businessVars(biz), first_name: firstName(a.name, a.kind, i.bill_name), customer_name: i.bill_name || a.name, invoice_no: invLabel(i.invoice_no),
+      amount_paid: gbp(paid), total: gbp(i.total), amount_due: gbp(left),
+      balance_line: left > 0.004 ? `There's ${gbp(left)} left to pay on this invoice.` : "That invoice is now paid in full." };
+    const ch = await reach(db, biz, a as Acc, "payment_received", vars, "Payment received", { auto: "payment_received", invoice: invLabel(i.invoice_no) });
+    await done(); if (ch) sent++;
+  }
+  return sent;
+}
+
+// the invoice link by text, for customers set to get texts (the invoice email itself is sent by the invoicing function)
+async function invoiceTexts(db: Db, biz: Business) {
+  const since = new Date(Date.now() - 2 * 864e5).toISOString();
+  const { data: invs } = await db.from("invoices").select("id,invoice_no,total,paid,share_token,account_id,bill_name,status").is("texted_at", null).not("sent_at", "is", null).gte("sent_at", since).limit(100);
+  let sent = 0;
+  const t = smsConfigured() ? await getTemplate(db, "invoice_sms") : null;
+  for (const i of invs || []) {
+    const done = () => db.from("invoices").update({ texted_at: new Date().toISOString() }).eq("id", i.id);
+    const { data: a } = await db.from("accounts").select(ACC).eq("id", i.account_id).maybeSingle();
+    const how = !a || a.no_reminders ? "none" : (a.remind_by || "email"), mob = a ? ukMobile(a.phone) : "";
+    if (!t || !t.enabled || !(how === "sms" || how === "both") || !mob || i.status === "void" || i.status === "draft") { await done(); continue; }
+    const vars = { ...businessVars(biz), first_name: firstName(a!.name, a!.kind, i.bill_name), customer_name: i.bill_name || a!.name, invoice_no: invLabel(i.invoice_no),
+      total: gbp(i.total), amount_due: gbp(r2(i.total - i.paid)), pay_link: `${portalUrl(biz)}/i?t=${i.share_token}` };
+    const text = fill(t.body, vars);
+    try {
+      const r = await sendSms(mob, text, biz.sms_sender || biz.trading_name);
+      await db.from("account_comms").insert({ account_id: i.account_id, kind: "sms", direction: "out", subject: `Invoice (text): ${invLabel(i.invoice_no)}`, body: text, to_addr: "+" + mob,
+        invoice_id: i.id, created_by_name: "Auto", meta: { via: r.provider, id: r.id, invoice: invLabel(i.invoice_no) } });
+      sent++;
+    } catch (e) { console.error("invoice text", i.id, (e as Error).message); }
+    await done();
+  }
+  return sent;
+}
+
+async function eventMessages(db: Db) {
+  const now = ukNow();
+  if (now.hour < 8 || now.hour >= 20) return { why: "outside 8am to 8pm" };
+  if (!(await getConn(db))) return { why: "email not connected" };   // wait until it is, rather than marking things as sent
+  const biz = await getBusiness(db), out: Record<string, unknown> = {};
+  for (const [k, f] of [["bookings", bookingConfirmations], ["skips", skipNotices], ["payments", paymentThanks], ["invoiceTexts", invoiceTexts]] as const) {
+    try { out[k] = await f(db, biz); } catch (e) { console.error(k, (e as Error).message); out[k + "Error"] = (e as Error).message; }
+  }
+  return out;
+}
+
 // the customer's page (f.html): a review request or a "shall we book you in?"
 async function publicAction(db: Db, action: string, body: any) {
   const token = String(body.token || "");
@@ -270,6 +413,8 @@ const SAMPLE: Record<string, string> = {
   how_to_pay: "You can pay by card using the button below, or by bank transfer using the details below.",
   pay_link: "https://portal.example.com/i?t=…",
   link: "https://portal.example.com/f?t=…", last_date: "14 November 2025",
+  amount_paid: "£45.00", balance_line: "That invoice is now paid in full.", due_text: ", due by 8 December 2026",
+  reason: "we couldn't get access to the property", next_step: "Your next window cleaning is booked for Friday 25 December.",
 };
 
 Deno.serve(async (req) => {
@@ -283,6 +428,7 @@ Deno.serve(async (req) => {
       const key = req.headers.get("x-purgo-key");
       if (!(c?.cron_key && key && key === c.cron_key) && !(await who(db, req))) return reply({ error: "Not allowed" }, 401);
       const out: Record<string, unknown> = { visits: await visitReminders(db) };
+      try { out.events = await eventMessages(db); } catch (e) { console.error("events", (e as Error).message); out.eventsError = (e as Error).message; }
       try {
         const { data: M } = await db.from("marketing_settings").select("*").eq("id", 1).maybeSingle();
         if (M && (M.review_on || M.repeat_on || M.winback_on)) {

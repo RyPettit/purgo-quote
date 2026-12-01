@@ -19,14 +19,34 @@ const REMINDERS = (()=>{
   VARS.win_back = [['link','Link to say "yes, get in touch"'],['last_date','Their last visit'], ...COMMON];
   ['review_request','repeat_prompt','win_back'].forEach(k => VARS[k + '_sms'] = VARS[k].filter(([v]) => v !== 'sign_off'));
   VARS.payment_reminder_1_sms = VARS.payment_reminder_final_sms = [['pay_link','Link to view and pay the invoice'], ...VARS.payment_reminder_1.filter(([v])=>v!=='how_to_pay' && v!=='sign_off')];
-  const ORDER = ['visit_reminder','visit_reminder_sms','payment_reminder_1','payment_reminder_1_sms','payment_reminder_final','payment_reminder_final_sms'];
+  // the event messages (auto-messages.sql)
+  VARS.booking_confirmation = [['visit_list','Each job booked, with its date, address and time'],['date','The (first) date'],['service','What\'s booked'],['address','The (first) address'],['time','Arrival time'], ...COMMON];
+  VARS.welcome = VARS.booking_confirmation;
+  VARS.booking_confirmation_sms = VARS.welcome_sms = VARS.booking_confirmation.filter(([v])=>v!=='visit_list' && v!=='sign_off');
+  VARS.skipped_visit = [['service','What was skipped'],['date','The day'],['reason','Why, in plain words (e.g. "we couldn\'t get access to the property")'],['next_step','What happens next (next visit date, or that you\'ll be in touch)'], ...COMMON];
+  VARS.skipped_visit_sms = VARS.skipped_visit.filter(([v])=>v!=='sign_off');
+  VARS.payment_received = [['amount_paid','Amount paid'],['invoice_no','Invoice number'],['total','Invoice total'],['balance_line','"Paid in full" or what\'s left to pay'],['amount_due','Left to pay'], ...COMMON];
+  VARS.payment_received_sms = VARS.payment_received.filter(([v])=>v!=='sign_off');
+  VARS.invoice_sms = [['pay_link','Link to view and pay the invoice'],['invoice_no','Invoice number'],['total','Invoice total'],['amount_due','Left to pay'], ...COMMON.filter(([v])=>v!=='sign_off')];
+  VARS.invoice_email = [['invoice_no','Invoice number'],['total','Invoice total'],['due_text','", due by 8 December" (blank once paid)'],['due_date','Due date'],['how_to_pay','How to pay (card / bank)'], ...COMMON];
+  const ORDER = ['booking_confirmation','booking_confirmation_sms','welcome','welcome_sms','visit_reminder','visit_reminder_sms','skipped_visit','skipped_visit_sms',
+    'invoice_email','invoice_sms','payment_received','payment_received_sms','payment_reminder_1','payment_reminder_1_sms','payment_reminder_final','payment_reminder_final_sms'];
+  const HINT = {
+    booking_confirmation: 'Goes within 10 minutes of work being booked (8am to 8pm): one-off jobs, and the first visit of a regular job. Later visits on a round aren\'t confirmed, and work booked for tomorrow gets the day-before reminder instead. A one-off moved to a new date is confirmed again.',
+    welcome: 'Sent instead of the booking confirmation for a new customer\'s first booking. Untick it to send them the normal booking confirmation.',
+    skipped_visit: 'Goes when a visit is skipped on the Today page, except when the reason is "Customer cancelled". The crew\'s extra notes are never sent: the reason is put in plain words.',
+    invoice_email: 'The wording of invoice emails, automatic and sent by hand (you can still change it before sending one by hand). The invoice, Pay now button and bank details are added underneath. Whether invoices go automatically is set in Admin → Invoicing.',
+    invoice_sms: 'When an invoice is emailed, customers set to get texts also get the link by text.',
+    payment_received: 'A thank-you when a payment is recorded: card payments straight away, bank transfers once they\'re matched in Sage, and payments you add by hand.',
+  };
   // texts: 160 plain characters is one text; longer ones are charged as 153-character parts
   const plain = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-').replace(/…/g,'...');
   const parts = t => { const n = [...plain(t)].length; return n <= 160 ? 1 : Math.ceil(n/153); };
   const SAMPLE = {first_name:'Sam', customer_name:'Sam Smith', date:'Friday 27 November', time:'around 10:30', service:'Window cleaning', address:'12 Example Road, Hull',
     visit_list:'• Window cleaning at 12 Example Road, around 10:30\n• Gutter clean at 12 Example Road, around 11:00',
     invoice_no:'INV-1000', amount_due:'£45.00', total:'£45.00', work_date:'24 November 2026', due_date:'8 December 2026',
-    how_to_pay:'You can pay by card using the button below, or by bank transfer using the details below.', link:'portal.purgo-clean.com/f?t=a1b2c3d4', last_date:'14 November 2025', pay_link:'portal.purgo-clean.com/i?t=a1b2c3d4-e5f6-7a8b-9c0d-e1f2a3b4c5d6'};
+    how_to_pay:'You can pay by card using the button below, or by bank transfer using the details below.',
+    amount_paid:'£45.00', balance_line:'That invoice is now paid in full.', due_text:', due by 8 December 2026', reason:'we couldn\'t get access to the property', next_step:'Your next window cleaning is booked for Friday 25 December.', link:'portal.purgo-clean.com/f?t=a1b2c3d4', last_date:'14 November 2025', pay_link:'portal.purgo-clean.com/i?t=a1b2c3d4-e5f6-7a8b-9c0d-e1f2a3b4c5d6'};
   const fill = (t, v) => String(t||'').replace(/\{([a-z_]+)\}/g, (_, k)=> v[k] ?? '').replace(/\n{3,}/g, '\n\n').trim();
   const HOURS = Array.from({length:9}, (_, i)=>i+12);   // 12:00 to 20:00
   let biz = null, tpls = [], inv = null, sms = {configured:false};
@@ -45,7 +65,8 @@ const REMINDERS = (()=>{
     return `<div class="rm-tpl" data-tk="${k}">
       <h3 style="margin-top:18px">${esc(t.name)}</h3>
       <div class="fields">
-        <label class="ck wide"><input type="checkbox" data-tf="enabled" ${t.enabled?'checked':''}> Send this automatically${isSms ? ' to customers set to get texts' : ''}</label>
+        ${k==='invoice_email' ? `<input type="checkbox" data-tf="enabled" checked hidden>` : `<label class="ck wide"><input type="checkbox" data-tf="enabled" ${t.enabled?'checked':''}> Send this automatically${isSms ? ' to customers set to get texts' : ''}</label>`}
+        ${HINT[k] ? `<p class="hint wide">${esc(HINT[k])}</p>` : ''}
         ${isSms && !sms.configured ? `<p class="note w wide">Texts aren't set up yet, so this won't send. See "Text messages" above.</p>` : ''}
         ${k==='visit_reminder_sms' ? `<p class="hint wide">Goes at the same time as the email reminder, to customers whose account is set to get reminders by text (or email and text).</p>` : ''}
         ${visit ? `<label class="f">Send at<select data-tf="send_hour">${HOURS.map(h=>`<option value="${h}" ${(t.send_hour??16)===h?'selected':''}>${h}:00 the day before</option>`).join('')}</select></label>
@@ -98,9 +119,9 @@ const REMINDERS = (()=>{
   async function renderAdmin(){
     const c = $('remCard'); if(!c) return;
     if(ROLE!=='admin'){ c.hidden = true; return; }
-    c.innerHTML = `<h2>Reminders</h2><p class="hint">Loading…</p>`;
-    await renderTemplates(c, ORDER, () => `<h2>Reminders</h2>
-      <p class="hint">Messages the Portal sends to customers on its own, from the connected mailbox. Edit the wording here: words in {braces} are filled in for each customer, and your name, phone and sign-off come from Your business.</p>
+    c.innerHTML = `<h2>Customer messages</h2><p class="hint">Loading…</p>`;
+    await renderTemplates(c, ORDER, () => `<h2>Customer messages</h2>
+      <p class="hint">Messages the Portal sends to customers on its own, from the connected mailbox: booking confirmations, welcome, reminders, skipped visits, invoices, payment thank-yous and payment reminders. Reviews and repeat work have their own section. Edit the wording here: words in {braces} are filled in for each customer, and your name, phone and sign-off come from Your business.</p>
       <h3 style="margin-top:18px">Text messages</h3>
       ${sms.configured ? `<p class="hint">On, through ${sms.provider==='twilio' ? 'Twilio' : 'The SMS Works'}. Customers get texts if their account's "Reminders by" is set to Text message or Email and text, and they have a UK mobile number on the account.</p>`
         : `<p class="hint">Not set up yet. Texts need an account with an SMS provider (The SMS Works is UK-based and costs a few pence a text). Once its API key is added to the Portal, the text reminders below start sending to customers set to get texts.</p>`}`);

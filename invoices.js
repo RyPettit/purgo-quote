@@ -351,7 +351,7 @@ const INVOICES = (()=>{
         <label class="f">Account number<input id="isAcc" inputmode="numeric" value="${esc(s.bank_account_no||'')}"></label>
         <label class="f">Offer Klarna from (£) <small>(blank: never)</small><input id="isKlarna" type="number" min="0" step="1" value="${s.klarna_min ?? ''}" placeholder="e.g. 300"></label>
         <p class="hint">Klarna lets customers spread the cost. It costs Purgō more than a card payment, so it's only offered on invoices of this amount or more.</p>
-        <p class="hint wide"><b>Payment reminders</b> to chase unpaid invoices, and their wording: Admin → Reminders.</p>
+        <p class="hint wide"><b>Payment reminders</b> to chase unpaid invoices, and their wording: Admin → Customer messages.</p>
         <label class="f wide">Footer on invoices <small>(optional)</small><input id="isFoot" value="${esc(s.footer||'')}" placeholder="Thank you for choosing Purgō, a family run business."></label>
       </div>
       <div class="vb-actions" style="justify-content:flex-start;margin-top:8px"><button class="btn pri" type="button" id="isSave">Save invoicing settings</button></div>
