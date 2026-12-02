@@ -229,7 +229,9 @@ const PORTAL = (()=>{
       keepTab = true; tab = 'quote'; open_(P.id);
     };
   }
+  const seen = {};
   function renderQuote(box){
+    if(!previewOf && !seen[P.id]){ seen[P.id] = 1; sb.rpc('portal_event', {p_kind:'portfolio_quote_view', p_portfolio:P.id}).then(()=>{}, ()=>{}); }
     box.innerHTML = acceptHTML() + `<section class="card pf-noprint"><div class="pf-tools"><span class="hint" style="flex:1;margin:0">Shared with you on ${fmtD(P.quote.publishedAt)}.</span><button class="btn pri" type="button" id="ptPrint">Print / save PDF</button></div></section>
       <div class="pf-qdoc">${P.quote.html||''}</div>`;
     bindAccept();

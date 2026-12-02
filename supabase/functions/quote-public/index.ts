@@ -78,10 +78,15 @@ Deno.serve(async (req) => {
     };
 
     if (action === "view") {
+      const now = new Date().toISOString();
       if (!q.viewed_at) {
-        await db.from("quotes").update({ viewed_at: new Date().toISOString() }).eq("id", q.id);
+        await db.from("quotes").update({ viewed_at: now }).eq("id", q.id);
         await log(`Customer opened ${ref} online.`, "Quote opened");
+        try { await alert("quote_viewed", `${q.customer || "The customer"} opened ${ref}`, [q.address, q.postcode].filter(Boolean).join(", ")); } catch { /* ignore */ }
       }
+      // every look at it (a refresh within 30 minutes counts once)
+      try { const { error } = await db.rpc("log_quote_view", { p_quote: q.id }); if (error) throw error; }
+      catch (e) { console.error("view log", (e as Error).message); }
       return reply(view());
     }
 
