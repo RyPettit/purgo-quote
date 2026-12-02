@@ -135,7 +135,7 @@ const PORTFOLIO = (()=>{
 
   /* ---------- database ---------- */
   async function loadList(){
-    const {data, error} = await sb.from('portfolios').select('id,name,client,contact,email,status,settings,files,customer_quote,customer_details,updated_at,created_by_name,portfolio_sites(count)').order('updated_at', {ascending:false});
+    const {data, error} = await sb.from('portfolios').select('id,name,client,contact,email,status,settings,files,customer_quote,customer_details,account_id,updated_at,created_by_name,portfolio_sites(count)').order('updated_at', {ascending:false});
     if(error) throw error;
     list = data || []; loaded = true;
   }
@@ -145,6 +145,9 @@ const PORTFOLIO = (()=>{
     root().innerHTML = `<div class="card"><p class="hint">Loading ${esc(p.name)}…</p></div>`;
     const {data, error} = await sb.from('portfolio_sites').select('*').eq('portfolio_id', id).order('ref');
     if(error){ flash('Could not load: ' + error.message); return; }
+    // the business details may have changed on the account or in the customer's login since the list loaded
+    { const f = await sb.from('portfolios').select('client,contact,email,customer_details,account_id').eq('id', id).maybeSingle(); if(!f.error && f.data) Object.assign(p, f.data); }
+    p._was = {client:p.client, contact:p.contact, email:p.email};
     cur = p; sites = {}; (data||[]).forEach(s=>{ siteData(s); sites[s.id] = s; });
     { const v = await sb.from('portfolio_visits').select('*').eq('portfolio_id', id).order('done_on', {ascending:false}); visits = v.error ? [] : (v.data||[]); }
     try{ sessionStorage.setItem('pfCur', id); }catch(e){}
@@ -178,7 +181,11 @@ const PORTFOLIO = (()=>{
   }
   function savePortfolio(delay){
     queue('p:'+cur.id, async ()=>{
-      const {error} = await sb.from('portfolios').update({name:cur.name, client:cur.client, contact:cur.contact, email:cur.email, status:cur.status, settings:cur.settings}).eq('id', cur.id); if(error) throw error;
+      // the company name, contact and email are shared with the account: only send them when changed here
+      const row = {name:cur.name, status:cur.status, settings:cur.settings}, was = cur._was || {}, sent = {};
+      ['client','contact','email'].forEach(k=>{ if((cur[k]||'') !== (was[k]||'')){ row[k] = cur[k]; sent[k] = cur[k]; } });
+      const {error} = await sb.from('portfolios').update(row).eq('id', cur.id); if(error) throw error;
+      cur._was = Object.assign({}, was, sent);
     }, delay);
   }
 
@@ -1209,9 +1216,10 @@ const PORTFOLIO = (()=>{
         <div class="pf-tools" style="margin-top:10px"><span style="flex:1"></span><button class="btn pri" type="button" id="pfPreview">Preview as the customer</button></div>
       </section>
       <section class="card"><h2>Business details</h2>
-        <p class="hint">What the customer has given us in their Account tab (they can change these). Company name, contact and email are also on the Customer quote tab.</p>
+        <p class="hint">${cur.account_id ? 'Linked to the customer\'s account: these are the account\'s details. A change on the account page, here (Customer quote tab), or by the customer in their Account tab updates all of them. The main contact is the account\'s primary contact.' : 'Not linked to an account yet – link it from the customer\'s account page (Portfolios → Add portfolio → link an existing portfolio) and these details will stay in step with the account.'}</p>
         ${(()=>{ const d = cur.customer_details || {}, rows = [['Company', cur.client], ['Main contact', cur.contact], ['Email', cur.email], ['Phone', d.phone], ['Billing address', d.billing_address], ['Accounts email', d.accounts_email], ['Purchase order / reference', d.po_note]].filter(r=>r[1]);
-          return rows.length ? `<dl class="enq-dl">${rows.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${d.updated_at?`<p class="hint" style="margin:6px 0 0">Updated ${fmtD(d.updated_at)}${d.updated_by?' by '+esc(d.updated_by):''}</p>`:''}` : '<p class="hint" style="margin:0">Nothing yet.</p>'; })()}
+          return rows.length ? `<dl class="enq-dl">${rows.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${d.updated_at?`<p class="hint" style="margin:6px 0 0">Customer last changed these ${fmtD(d.updated_at)}${d.updated_by?' ('+esc(d.updated_by)+')':''}</p>`:''}` : '<p class="hint" style="margin:0">Nothing yet.</p>'; })()}
+        ${cur.account_id ? `<div class="pf-tools" style="margin-top:10px"><span style="flex:1"></span><button class="btn" type="button" id="pfOpenAcc">Open the account</button></div>` : ''}
       </section>
       <section class="card"><h2>Customer logins</h2>
         ${ROLE==='admin' ? `
@@ -1249,6 +1257,7 @@ const PORTFOLIO = (()=>{
       </section></div>`;
     loadAcceptances(); loadActivity(); loadRequests(); loadChanges();
     if($('pfAccRec')) $('pfAccRec').onclick = recordAcceptance;
+    if($('pfOpenAcc')) $('pfOpenAcc').onclick = ()=>{ if(typeof ACCOUNTS!=='undefined') ACCOUNTS.open(cur.account_id); };
     $('pfPreview').onclick = ()=>{ if(typeof PORTAL==='undefined'){ flash('Customer view is not available'); return; } PORTAL.preview(cur.id); };
     $('pfQPub').onclick = async ()=>{
       // the priced properties go with it, so the customer can accept all or some of them online at these prices

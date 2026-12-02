@@ -287,6 +287,9 @@ const ACCOUNTS = (()=>{
           <div class="f wide ac-fin"><span>Payment terms</span>
             <p class="hint" data-fin="res" style="margin:2px 0" ${a.kind==='com'?'hidden':''}><b>Payment due on completion</b> – residential invoices are due when the work is done.</p>
             <span class="inrow" data-fin="com" ${a.kind==='com'?'':'hidden'}><input data-af="payment_terms_days" type="number" min="0" max="120" inputmode="numeric" placeholder="14" value="${a.payment_terms_days ?? ''}" style="max-width:110px"><span class="hint" style="margin:0">days net from the invoice date (blank = 14)</span></span></div>
+          <label class="f" data-fin="com" ${a.kind==='com'?'':'hidden'}>Accounts email<input data-af="accounts_email" type="email" autocapitalize="off" spellcheck="false" placeholder="Invoices go here (blank = the main email)" value="${esc(a.accounts_email||'')}"></label>
+          <label class="f" data-fin="com" ${a.kind==='com'?'':'hidden'}>Purchase order / reference<input data-af="po_note" value="${esc(a.po_note||'')}"></label>
+          ${(detail.portfolios||[]).length ? `<p class="hint wide" style="margin:4px 0 0">Linked to ${detail.portfolios.length===1?'the portfolio <b>'+esc(detail.portfolios[0].name)+'</b>':detail.portfolios.length+' portfolios'}: the name, email, phone, billing address, primary contact, accounts email and PO here are the same as the portfolio's business details. A change here, on the portfolio or by the customer in their login updates all of them.</p>` : ''}
         </div>
         <div class="vb-actions" style="margin-top:12px"><span class="hint" id="acSaved"></span><button class="btn pri" type="button" id="acSave" disabled>Save changes</button></div>
         ${admin ? `<details class="ac-admin"><summary>Merge or delete</summary>
@@ -445,7 +448,7 @@ const ACCOUNTS = (()=>{
         form.querySelectorAll('[data-af]').forEach(el=>{ const k = el.dataset.af; let v = el.value.trim();
           if(el.type==='checkbox') v = el.checked;
           else if(k==='tags') v = v.split(',').map(x=>x.trim()).filter(Boolean);
-          else if(k==='email') v = v.toLowerCase() || null;
+          else if(k==='email' || k==='accounts_email') v = v.toLowerCase() || null;
           else if(k==='billing_postcode') v = fmtPc(v) || null;
           else if(k==='payment_terms_days') v = v==='' ? null : Math.max(0, Math.min(120, parseInt(v)||0));
           else if(k!=='name' && k!=='kind' && k!=='status' && k!=='remind_by') v = v || null;
