@@ -497,7 +497,7 @@ const PORTFOLIO = (()=>{
       <h4 class="pf-h4">Reports &amp; files <small>PDF or image</small></h4>
       <div class="pf-files">${fl.map((f,ix)=>fileRow(f, `data-sharef="${ix}"`, `data-rmf="${ix}"`)).join('') || '<p class="hint" style="margin:0">None yet.</p>'}</div>
       <div class="pf-lenbar"><button class="btn sm" type="button" data-pick="file">+ Add file</button></div>
-      ${j.status==='done' || j.status==='noaccess' ? `<div class="pf-next"><div><b>Visit finished?</b><small>Save it to the work history (date, report, photos) and clear this job ready for the next visit.</small></div><button class="btn pri" type="button" id="pfNextVisit">Start next visit</button></div>` : ''}
+      ${j.status==='done' || j.status==='noaccess' ? `<div class="pf-next"><div><b>Visit finished?</b><small>Book the next visit with a date after this one and it's saved to the work history for you. Or press this to clear the job now.</small></div><button class="btn pri" type="button" id="pfNextVisit">Start next visit</button></div>` : ''}
     </section>
     ${historyCard(s)}`;
   }
@@ -518,19 +518,25 @@ const PORTFOLIO = (()=>{
         <div class="vb-actions" style="margin-top:8px"><button class="btn sm pri" type="button" id="pvAdd">Add to history</button></div></details>
     </section>`;
   }
+  // file the property's finished visit into the work history and clear the job for the next one
+  async function fileVisit(s){
+    const j = s.data.job;
+    const rec = {portfolio_id:cur.id, site_id:s.id, done_on:j.done || new Date().toISOString().slice(0,10), status:j.status==='noaccess'?'noaccess':'done', services:svcLabel(),
+      work:j.status==='noaccess' ? null : (j.report.work || WORK_DEFAULT), report:j.shareReport && j.status!=='noaccess' ? j.report : null, reason:j.status==='noaccess' ? (j.reason||null) : null,
+      photos:s.photos.job, shared:true, created_by_name:ME.name};
+    const {data, error} = await sb.from('portfolio_visits').insert(rec).select('*').single();
+    if(error){ flash('Not saved: ' + error.message); return false; }
+    visits.unshift(data);
+    s.data.job = {status:'', booked:'', done:'', reason:'', shareReport:false, report:{work:'', condition:'', issues:'', recommend:''}};
+    s.photos.job = []; saveSite(s, 0);
+    return true;
+  }
   function bindHistory(s){
     const nv = $('pfNextVisit');
     if(nv) nv.onclick = async ()=>{
       if(!confirmInline('pfnv', 'Press again: this visit goes into the work history and the job is cleared for the next one')) return;
-      const j = s.data.job; nv.disabled = true;
-      const rec = {portfolio_id:cur.id, site_id:s.id, done_on:j.done || new Date().toISOString().slice(0,10), status:j.status==='noaccess'?'noaccess':'done', services:svcLabel(),
-        work:j.status==='noaccess' ? null : (j.report.work || WORK_DEFAULT), report:j.shareReport && j.status!=='noaccess' ? j.report : null, reason:j.status==='noaccess' ? (j.reason||null) : null,
-        photos:s.photos.job, shared:true, created_by_name:ME.name};
-      const {data, error} = await sb.from('portfolio_visits').insert(rec).select('*').single();
-      if(error){ nv.disabled = false; flash('Not saved: ' + error.message); return; }
-      visits.unshift(data);
-      s.data.job = {status:'', booked:'', done:'', reason:'', shareReport:false, report:{work:'', condition:'', issues:'', recommend:''}};
-      s.photos.job = []; saveSite(s, 0); render(); flash('Saved to the work history – ready for the next visit');
+      nv.disabled = true;
+      if(await fileVisit(s)){ render(); flash('Saved to the work history – ready for the next visit'); } else nv.disabled = false;
     };
     root().querySelectorAll('[data-vshare]').forEach(b=> b.onchange = async ()=>{
       const {error} = await sb.from('portfolio_visits').update({shared:b.checked}).eq('id', b.dataset.vshare);
@@ -587,8 +593,16 @@ const PORTFOLIO = (()=>{
     $('pfLb').onclick = ()=> $('pfLb').hidden = true;
     b.querySelectorAll('[data-j]').forEach(e=>{
       const ev = (e.tagName==='SELECT' || e.type==='checkbox' || e.type==='date') ? 'change' : 'input';
-      e.addEventListener(ev, ()=>{
-        const k = e.dataset.j, j = s.data.job; j[k] = e.type==='checkbox' ? e.checked : e.value;
+      e.addEventListener(ev, async ()=>{
+        const k = e.dataset.j, val = e.type==='checkbox' ? e.checked : e.value;
+        // booking the next visit on a finished job: the finished visit goes into the work history first
+        if(['done','noaccess'].includes(s.data.job.status) && ((k==='booked' && val && (!s.data.job.done || val > s.data.job.done)) || (k==='status' && val==='booked'))){   // a date after the finished visit = the next visit
+          e.disabled = true;
+          if(!(await fileVisit(s))){ e.disabled = false; render(); return; }
+          const nj = s.data.job; nj.status = 'booked'; if(k==='booked') nj.booked = val;
+          saveSite(s, 0); render(); flash('Last visit saved to the work history – the new visit is booked'); return;
+        }
+        const j = s.data.job; j[k] = val;
         if(k==='status'){ if(j.status==='done' && !j.done) j.done = new Date().toISOString().slice(0,10); if(j.status==='done' && !j.report.work) j.report.work = WORK_DEFAULT; }
         saveSite(s, ev==='input'?700:0); if(k==='status') render();
       });
