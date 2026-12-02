@@ -135,7 +135,7 @@ const PORTFOLIO = (()=>{
 
   /* ---------- database ---------- */
   async function loadList(){
-    const {data, error} = await sb.from('portfolios').select('id,name,client,contact,email,status,settings,files,customer_quote,updated_at,created_by_name,portfolio_sites(count)').order('updated_at', {ascending:false});
+    const {data, error} = await sb.from('portfolios').select('id,name,client,contact,email,status,settings,files,customer_quote,customer_details,updated_at,created_by_name,portfolio_sites(count)').order('updated_at', {ascending:false});
     if(error) throw error;
     list = data || []; loaded = true;
   }
@@ -1112,7 +1112,7 @@ const PORTFOLIO = (()=>{
   }
   /* ---------- what the customer asked for / changed (supabase/portfolio-customer-edits.sql) ---------- */
   const RQS = {open:'Waiting for a price', quoted:'Quoted', closed:'Closed'};
-  const siteName = id => { const x = sites[id]; return x ? `${refOf(x)}. ${x.name||x.address}` : 'Property'; };
+  const siteName = id => { if(!id) return 'Business details'; const x = sites[id]; return x ? `${refOf(x)}. ${x.name||x.address}` : 'Property'; };
   const atTime = v => { const d = new Date(v); return `${fmtD(v)} ${d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}`; };
   function reqRow(q){
     return `<div class="pf-req ${q.status}"><div><b>${esc(siteName(q.site_id))}</b><small>${esc(q.services.join(', '))}${q.timing?' · '+esc(q.timing):''}</small>
@@ -1138,6 +1138,7 @@ const PORTFOLIO = (()=>{
     });
   }
   const FLD = {name:'Name', address:'Address', postcode:'Postcode', site_contact:'Site contact', site_phone:'Site contact phone', access:'Access', units:'Flats / units', notes:'Notes'};
+  Object.assign(FLD, {'company.client':'Company name', 'company.contact':'Main contact', 'company.email':'Email', 'company.phone':'Phone', 'company.billing_address':'Billing address', 'company.accounts_email':'Accounts email', 'company.po_note':'Purchase order / reference', 'company.my_name':'Their own name'});
   async function loadChanges(){
     const {data, error} = await sb.from('portfolio_site_changes').select('*').eq('portfolio_id', cur.id).order('created_at', {ascending:false}).limit(50);
     const el = $('pfChgList'); if(!el) return;
@@ -1208,6 +1209,11 @@ const PORTFOLIO = (()=>{
         <p class="hint">Properties marked <b>Not in this job</b>, excluded from the quote, or not ticked to include are hidden from the customer.</p>
         <div class="pf-tools" style="margin-top:10px"><span style="flex:1"></span><button class="btn pri" type="button" id="pfPreview">Preview as the customer</button></div>
       </section>
+      <section class="card"><h2>Business details</h2>
+        <p class="hint">What the customer has given us in their Account tab (they can change these). Company name, contact and email are also on the Customer quote tab.</p>
+        ${(()=>{ const d = cur.customer_details || {}, rows = [['Company', cur.client], ['Main contact', cur.contact], ['Email', cur.email], ['Phone', d.phone], ['Billing address', d.billing_address], ['Accounts email', d.accounts_email], ['Purchase order / reference', d.po_note]].filter(r=>r[1]);
+          return rows.length ? `<dl class="enq-dl">${rows.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${d.updated_at?`<p class="hint" style="margin:6px 0 0">Updated ${fmtD(d.updated_at)}${d.updated_by?' by '+esc(d.updated_by):''}</p>`:''}` : '<p class="hint" style="margin:0">Nothing yet.</p>'; })()}
+      </section>
       <section class="card"><h2>Customer logins</h2>
         ${ROLE==='admin' ? `
         <div id="pfCustList"><p class="hint">Loading…</p></div>
@@ -1230,7 +1236,7 @@ const PORTFOLIO = (()=>{
         <div id="pfReqList"><p class="hint">Loading…</p></div>
       </section>
       <section class="card"><h2>Changes made by the customer</h2>
-        <p class="hint">Property details the customer has updated. Names and addresses change straight away; check anything that affects the price.</p>
+        <p class="hint">Property and business details the customer has updated. Names and addresses change straight away; check anything that affects the price.</p>
         <div id="pfChgList"><p class="hint">Loading…</p></div>
       </section>
       <section class="card"><h2>Customer activity</h2>

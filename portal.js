@@ -50,6 +50,7 @@ const PORTAL = (()=>{
   const bar = (done, total) => `<div class="pt-bar" title="${done} of ${total} completed"><i style="width:${total ? Math.round(done/total*100) : 0}%"></i><span>${done} of ${total} done</span></div>`;
 
   async function open(id){
+    if(!P || P.id!==id){ team = null; newLogin = null; editAcc = false; }
     root().innerHTML = `<section class="card"><p class="hint">Loading…</p></section>`;
     try{
       const {data, error} = await sb.rpc('customer_portfolio', {pid:id}); if(error) throw error;
@@ -72,7 +73,7 @@ const PORTAL = (()=>{
     if(Date.now() - P.loadedAt > 5*3600e3) return open(P.id);   // photo links last 6 hours
     const S = P.sites, n = k => S.filter(s=>js(s)===k).length;
     const done = n('done');
-    const tabs = [['overview','Overview'],['sites','Properties'],['history','Work history'],...(P.quote?[['quote','Quote']]:[])];
+    const tabs = [['overview','Overview'],['sites','Properties'],['history','Work history'],...(P.quote?[['quote','Quote']]:[]),['account','Account']];
     root().innerHTML = `
       ${previewOf ? `<div class="pt-preview pf-noprint"><b>Preview</b> – this is exactly what the customer sees. <button class="btn sm" type="button" id="ptBackStaff">← Back to the portfolio</button></div>` : ''}
       <div class="viewbar pf-noprint"><div>${!previewOf && list && list.length>1 ? `<p class="hint" style="margin:0"><a href="#" id="ptAll">← All</a></p>` : ''}<h2 class="vtitle">${esc(P.name)}</h2><p class="sub">${esc(P.client||'')} · ${S.length} properties</p></div>
@@ -86,6 +87,7 @@ const PORTAL = (()=>{
     if(tab==='sites') return renderSites(box);
     if(tab==='quote' && P.quote) return renderQuote(box);
     if(tab==='history') return renderHistory(box);
+    if(tab==='account') return renderAccount(box);
     renderOverview(box, done, n);
   }
 
@@ -128,8 +130,8 @@ const PORTAL = (()=>{
         ${issues.length ? `<section class="card"><h3 style="margin-top:0">Defects reported</h3>${issues.map(s=>`<a href="#" class="pt-line" data-site="${s.id}"><b>${esc(rf(s))}. ${esc(s.name||s.address)}</b><small>${esc(s.report.issues.slice(0,120))}${s.report.issues.length>120?'…':''}</small></a>`).join('')}</section>` : ''}
         ${P.files.length ? `<section class="card"><h3 style="margin-top:0">Documents</h3>${P.files.map(fileLink).join('')}</section>` : ''}
       </div>
-      ${previewOf ? '' : pwBox()}`;
-    bindLines(box); bindPw();
+`;
+    bindLines(box);
     const go = $('ptGoQuote'); if(go) go.onclick = ()=>{ tab = 'quote'; render(); window.scrollTo(0,0); };
     box.querySelectorAll('.pt-cnt').forEach(b=> b.onclick = ()=>{
       if(b.dataset.f){ filter = b.dataset.f; tab = 'sites'; } else if(b.dataset.go){ tab = b.dataset.go; } else return;
@@ -217,6 +219,62 @@ const PORTAL = (()=>{
     $('ptHp').onclick = ()=>{ box.querySelectorAll('details').forEach(d=>d.open = true); document.body.classList.add('pf-printing'); setTimeout(()=>{ window.print(); setTimeout(()=>document.body.classList.remove('pf-printing'), 500); }, 50); };
     box.querySelectorAll('[data-full]').forEach(img=> img.onclick = ()=>{ const lb = $('ptLb'); lb.querySelector('img').src = img.src; lb.hidden = false; });
     $('ptLb').onclick = ()=> $('ptLb').hidden = true;
+  }
+
+  /* ---------- Account: business details, their team, password ---------- */
+  let editAcc = false, team = null, newLogin = null;
+  const BIZ = [['client','Company name'],['contact','Main contact'],['email','Email'],['phone','Phone'],['billing_address','Billing address'],['accounts_email','Accounts email (for invoices)'],['po_note','Purchase order / reference']];
+  const bizVal = k => ['client','contact','email'].includes(k) ? (P[k]||'') : ((P.details||{})[k]||'');
+  async function loadTeam(){ try{ const {data} = await sb.rpc('customer_team', {pid:P.id}); team = data || []; }catch(e){ team = []; } }
+  async function renderAccount(box){
+    if(team===null){ box.innerHTML = '<section class="card"><p class="hint">Loading…</p></section>'; await loadTeam(); if(tab!=='account') return; }
+    const d = P.details || {};
+    const biz = editAcc ? `<div class="fields">${BIZ.map(([k,l])=> k==='billing_address' ? `<label class="f wide">${l}<textarea data-bz="${k}" rows="2" maxlength="400">${esc(bizVal(k))}</textarea></label>`
+        : `<label class="f ${k==='client'?'wide':''}">${l}<input data-bz="${k}" value="${esc(bizVal(k))}" maxlength="200" ${/email/.test(k)?'type="email" autocapitalize="off"':''}${k==='phone'?' inputmode="tel"':''}></label>`).join('')}
+        ${previewOf ? '' : `<label class="f">Your name<input data-bz="my_name" value="${esc((ME&&ME.name)||'')}" maxlength="80"></label>`}</div>
+        <div class="vb-actions" style="margin-top:12px"><button class="btn" type="button" id="bzCancel">Cancel</button><button class="btn pri" type="button" id="bzSave" ${previewOf?'disabled':''}>Save changes</button></div>`
+      : `<dl class="enq-dl">${BIZ.map(([k,l])=>`<dt>${esc(l)}</dt><dd>${esc(bizVal(k))||'<span class="hint">–</span>'}</dd>`).join('')}</dl>
+        ${d.updated_at?`<p class="hint" style="margin:6px 0 0">Last updated ${fmtD(d.updated_at)}${d.updated_by?' by '+esc(d.updated_by):''}</p>`:''}`;
+    box.innerHTML = `<section class="card"><div class="svc-head"><h3 style="margin:0">Business &amp; contact details</h3>${editAcc?'':`<button class="btn sm" type="button" id="bzEdit">Edit details</button>`}</div>
+        <p class="hint">Where we send quotes and invoices, and who we contact. Changes reach Purgō straight away.</p>${biz}</section>
+      <section class="card"><h3 style="margin-top:0">Your team</h3>
+        <p class="hint">Everyone here can sign in and see this account. Add colleagues who need access; we email them their login.</p>
+        <div class="qlist">${(team||[]).map(t=>`<div class="qitem"><div class="m"><b>${esc(t.name||t.email)}${t.me?' <span class="hint">(you)</span>':''}</b><small>${esc(t.email||'')}${t.added_by?' · added by '+esc(t.added_by.replace(' (customer)','')):''}</small></div>${t.me||previewOf?'':`<button class="btn sm del" type="button" data-rmt="${t.id}">Remove</button>`}</div>`).join('') || '<p class="hint">Only you so far.</p>'}</div>
+        ${newLogin ? `<div class="note ${newLogin.password?'w':''}" style="margin-top:10px">${newLogin.emailed ? `We've emailed ${esc(newLogin.name)} their login.` : newLogin.password ? `Login made for ${esc(newLogin.name)}. Our email isn't working just now, so please pass this on to them privately: <b>${esc(location.origin)}</b> · ${esc(newLogin.email)} · temporary password <code>${esc(newLogin.password)}</code> (shown once).` : `${esc(newLogin.name)} already had a Purgō login and can now see this account.`}</div>` : ''}
+        <h4 class="pf-h4">Add a colleague</h4>
+        <div class="fields"><label class="f">Name<input id="tmName" maxlength="80"></label><label class="f">Email<input id="tmEmail" type="email" autocapitalize="off" maxlength="200"></label></div>
+        <div class="vb-actions" style="margin-top:10px">${previewOf?'<span class="hint" style="margin:0">Preview: the customer adds colleagues here.</span>':''}<button class="btn pri" type="button" id="tmAdd" ${previewOf?'disabled':''}>Add colleague</button></div></section>
+      ${pwBox()}`;
+    bindPw();
+    const e = $('bzEdit'); if(e) e.onclick = ()=>{ editAcc = true; renderAccount(box); };
+    const c = $('bzCancel'); if(c) c.onclick = ()=>{ editAcc = false; renderAccount(box); };
+    const sv = $('bzSave'); if(sv) sv.onclick = async ()=>{
+      const p = {}; box.querySelectorAll('[data-bz]').forEach(x=>{ p[x.dataset.bz] = x.value; });
+      if(!String(p.client||'').trim()){ flash('Please keep the company name'); return; }
+      sv.disabled = true;
+      const {data, error} = await sb.rpc('customer_update_details', {pid:P.id, p});
+      if(error){ sv.disabled = false; flash(isNetErr(error) ? 'No connection. Nothing was saved – please try again.' : 'Not saved: ' + error.message); return; }
+      if(p.my_name && ME){ ME.name = p.my_name.trim() || ME.name; const w = $('who'); if(w) w.textContent = ME.name; }
+      editAcc = false; team = null; flash(data && data.changed ? 'Saved – thank you' : 'Nothing changed');
+      keepTab = true; await open(P.id);
+    };
+    box.querySelectorAll('[data-rmt]').forEach(b=> b.onclick = async ()=>{
+      const t = team.find(x=>x.id===b.dataset.rmt);
+      if(!confirmInline('rmt'+b.dataset.rmt, `Press Remove again to stop ${t ? (t.name||t.email) : 'them'} signing in to this account`)) return;
+      b.disabled = true;
+      const {data, error} = await sb.functions.invoke('customer-accounts', {body:{action:'removeColleague', portfolioId:P.id, userId:b.dataset.rmt}});
+      if(error || (data && data.error)){ b.disabled = false; flash('Not removed: ' + ((data && data.error) || error.message)); return; }
+      team = null; newLogin = null; flash('Removed'); renderAccount(box);
+    });
+    const add = $('tmAdd'); if(add) add.onclick = async ()=>{
+      const name = $('tmName').value.trim(), email = $('tmEmail').value.trim();
+      if(!name){ flash("Add your colleague's name"); return; } if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ flash('Enter a valid email address'); return; }
+      add.disabled = true;
+      const {data, error} = await sb.functions.invoke('customer-accounts', {body:{action:'invite', portfolioId:P.id, name, email}});
+      let msg = data && data.error; if(error && !msg){ try{ msg = (await error.context.json()).error; }catch(x){ msg = error.message; } }
+      if(msg){ add.disabled = false; flash('Not added: ' + msg); return; }
+      newLogin = {name, email, emailed:data.emailed, password:data.password}; team = null; renderAccount(box);
+    };
   }
 
   /* ---------- the customer's property details (customer_update_site) ---------- */
@@ -362,7 +420,7 @@ const PORTAL = (()=>{
   }
 
   const open_ = id => open(id);
-  function preview(id){ previewOf = id; P = null; tab = 'overview'; siteId = null; show('portal'); }
-  return {onShow, preview, reset:()=>{ list = null; P = null; previewOf = null; siteId = null; tab = 'overview'; filter = null; q = ''; }, isPreview:()=>!!previewOf};
+  function preview(id){ previewOf = id; P = null; tab = 'overview'; siteId = null; team = null; editAcc = false; newLogin = null; show('portal'); }
+  return {onShow, preview, reset:()=>{ team = null; newLogin = null; editAcc = false; list = null; P = null; previewOf = null; siteId = null; tab = 'overview'; filter = null; q = ''; }, isPreview:()=>!!previewOf};
 })();
 if(typeof ME!=='undefined' && ME && !document.getElementById('view-portal').hidden) PORTAL.onShow();
