@@ -206,7 +206,7 @@ const PORTFOLIO = (()=>{
       <div style="margin-top:12px;display:flex;gap:8px"><button class="btn pri" type="button" id="pfCreate">Create</button><button class="btn" type="button" id="pfCancel">Cancel</button></div>
     </section>
     <section class="card"><div class="qlist">${list.length ? list.map(p=>`
-      <div class="qitem pf-li" data-id="${p.id}"><div class="m"><b>${esc(p.name)}</b><small>${esc(p.client||'')} · ${(p.portfolio_sites&&p.portfolio_sites[0]&&p.portfolio_sites[0].count)||0} properties · updated ${new Date(p.updated_at).toLocaleDateString('en-GB')}</small></div><span class="pill ${esc(p.status)}">${esc(p.status)}</span><button class="btn sm" type="button">Open</button></div>`).join('') : '<p class="hint">No portfolios yet.</p>'}</div></section>`;
+      <div class="qitem pf-li" data-id="${p.id}"><div class="m"><b>${esc(p.name)}</b><small>${esc(p.client||'')} · ${(p.portfolio_sites&&p.portfolio_sites[0]&&p.portfolio_sites[0].count)||0} properties · updated ${new Date(p.updated_at).toLocaleDateString('en-GB')}</small></div><span class="hint" style="margin:0;font-size:.8rem">${p.customer_quote ? 'Quote shared ' + fmtD(p.customer_quote.publishedAt) : 'Quote not shared'}</span><button class="btn sm" type="button">Open</button></div>`).join('') : '<p class="hint">No portfolios yet.</p>'}</div></section>`;
     $('pfNew').onclick = ()=>{ $('pfNewBox').hidden = false; $('pfNewName').focus(); };
     $('pfCancel').onclick = ()=>{ $('pfNewBox').hidden = true; };
     $('pfCreate').onclick = async ()=>{
@@ -1059,7 +1059,6 @@ const PORTFOLIO = (()=>{
         <label class="f">Contact email<input data-p="email" value="${esc(cur.email)}"></label>
         ${fld('quoteRef','Quote ref')}
         <label class="f">Frequency<select data-s="freq">${Object.entries(FREQ).map(([k,v])=>`<option value="${k}" ${st.freq===k?'selected':''}>${v[0]}</option>`).join('')}</select></label>
-        <label class="f">Status<select data-p="status">${['draft','sent','accepted','declined'].map(x=>`<option ${cur.status===x?'selected':''}>${x}</option>`).join('')}</select></label>
       </div>
       <div class="checks" style="margin-top:12px">
         <label class="ck"><input type="checkbox" data-s="showPhotos" ${st.showPhotos?'checked':''}>Show survey images</label>
