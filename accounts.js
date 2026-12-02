@@ -55,7 +55,7 @@ const ACCOUNTS = (()=>{
     ]);
     for(const r of [a,c,q,p,m]) if(r.error) throw r.error;
     if(!a.data) throw new Error('This account no longer exists.');
-    const pf = await sb.from('portfolios').select('id,name,status,updated_at,account_id,portfolio_sites(count)').or(`account_id.eq.${id},account_id.is.null`).order('updated_at', {ascending:false});
+    const pf = await sb.from('portfolios').select('id,name,updated_at,account_id,shared:customer_quote->>publishedAt,portfolio_sites(count)').or(`account_id.eq.${id},account_id.is.null`).order('updated_at', {ascending:false});
     if(pf.error) throw pf.error;
     let jobsData = null, invoiceData = null;
     if(typeof JOBS!=='undefined'){ try{ jobsData = await JOBS.loadAccount(id); }catch(e){ jobsData = {jobs:[], visits:[], error:e.message}; } }
@@ -324,7 +324,7 @@ const ACCOUNTS = (()=>{
     return `<section class="card">
       <div class="svc-head"><h2>Portfolios</h2>${pfForm ? '' : `<button class="btn sm" type="button" id="acAddPf">+ Add portfolio</button>`}</div>
       <p class="hint" style="margin-top:6px">One quote covering many properties for this customer, e.g. a block manager's buildings.</p>
-      <div class="qlist">${pfs.map(p=>`<div class="qitem"><div class="m"><b>${esc(p.name)}</b><small>${(p.portfolio_sites&&p.portfolio_sites[0]&&p.portfolio_sites[0].count)||0} properties · updated ${fmtD(p.updated_at)}</small></div><span class="pill ${esc(p.status)}">${esc(p.status)}</span><div class="qacts"><button class="btn sm" type="button" data-pfopen="${p.id}">Open</button></div></div>`).join('')}
+      <div class="qlist">${pfs.map(p=>`<div class="qitem"><div class="m"><b>${esc(p.name)}</b><small>${(p.portfolio_sites&&p.portfolio_sites[0]&&p.portfolio_sites[0].count)||0} properties · updated ${fmtD(p.updated_at)}</small></div><span class="hint" style="margin:0;font-size:.8rem">${p.shared ? 'Quote shared ' + fmtD(p.shared) : 'Quote not shared'}</span><div class="qacts"><button class="btn sm" type="button" data-pfopen="${p.id}">Open</button></div></div>`).join('')}
       ${!pfs.length && !pfForm ? '<p class="hint">No portfolios yet.</p>' : ''}</div>
       ${pfForm ? `<div class="fields ac-cform" style="padding-top:10px">
         <label class="f wide">New portfolio name<input id="pfnName" placeholder="e.g. ${esc(detail.acc.name)} – gutter cleans"></label>
