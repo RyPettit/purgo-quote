@@ -785,3 +785,25 @@ small.fu-next.ok{color:var(--good)!important;font-weight:600}
 .pt-acc-done>div{display:flex;justify-content:space-between;gap:10px;padding:6px 10px;border-radius:8px;background:#eef7ee}
 .pt-acc-done small{color:var(--muted);white-space:nowrap}
 .pf-acc-sites{display:block;color:var(--muted);font-size:.78rem;margin-top:2px}
+/* portfolio customers: property details and quote requests */
+.pt-req-list{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.pt-req{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px}
+.pt-req small{display:block;color:var(--muted)}
+.pt-req .pt-req-reply{color:var(--ink);margin-top:2px}
+.pf-req{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.pf-req.open{border-left:4px solid #e0a43a}
+.pf-req small{display:block;color:var(--muted)}
+.pf-req .acts{display:flex;gap:6px;align-items:flex-start;flex-wrap:wrap}
+.pf-cinfo dt{font-weight:600}
+/* portfolio work history */
+.pf-next{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px;padding:12px;border-radius:10px;background:#eef7ee}
+.pf-next small{display:block;color:var(--muted)}
+.pf-hv small{display:block}
+.pf-addv{margin-top:12px}.pf-addv summary{cursor:pointer;font-weight:600}
+.pt-hist{display:flex;flex-direction:column;gap:8px}
+.pt-hist details{border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+.pt-hist summary{cursor:pointer;display:flex;justify-content:space-between;gap:10px;align-items:baseline;list-style:none}
+.pt-hist summary::-webkit-details-marker{display:none}
+.pt-hist summary small{display:block;color:var(--muted);font-weight:400}
+.pt-hist .pt-gal{margin-top:8px}
+.pt-htbl td small{display:block;color:var(--muted)}

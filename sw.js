@@ -1,8 +1,8 @@
 // Purgō Portal service worker: lets the app open and quote with no signal.
 // Network first, cache as fallback, so a new release is picked up straight away
 // and the last good copy is used when there is no signal.
-const VERSION = 'purgo-22b4658470';
-const SHELL = ['./', 'index.html', 'purgo.css?v=4fbf9d4cac', 'purgo.js?v=93f6d4abb0', 'measure.js?v=f88bc2a42d', 'portfolio.js?v=aa1082d720', 'portal.js?v=6718e1dbdb', 'accounts.js?v=c83bdeb6d7', 'mail.js?v=7f2958084b', 'jobs.js?v=a2bc2b6261', 'invoices.js?v=6f986cea11', 'reminders.js?v=786eee3739', 'home.js?v=abe276cebe', 'today.js?v=c1bd3816b5', 'growth.js?v=8f76452283', 'letters.js?v=e78dab31c1', 'website.js?v=afe6545b23', 'config.js', 'vendor/supabase-2.117.3.js',
+const VERSION = 'purgo-a8f1b56f32';
+const SHELL = ['./', 'index.html', 'purgo.css?v=4de91d9956', 'purgo.js?v=93f6d4abb0', 'measure.js?v=f88bc2a42d', 'portfolio.js?v=ba698706eb', 'portal.js?v=f3eaef6762', 'accounts.js?v=c83bdeb6d7', 'mail.js?v=7dd1308bff', 'jobs.js?v=a2bc2b6261', 'invoices.js?v=6f986cea11', 'reminders.js?v=786eee3739', 'home.js?v=abe276cebe', 'today.js?v=c1bd3816b5', 'growth.js?v=8f76452283', 'letters.js?v=e78dab31c1', 'website.js?v=afe6545b23', 'config.js', 'vendor/supabase-2.117.3.js',
   'postcodes.json', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon-32.png',
   'icons/apple-touch-icon.png', 'fonts/plus-jakarta-sans.woff2', 'brand/emblem-light.png', 'brand/wordmark-light.png',
   'brand/logo-navy.png', 'brand/logo-light.png', 'brand/letter-logo.png'];

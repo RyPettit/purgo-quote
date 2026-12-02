@@ -35,7 +35,7 @@ const PORTFOLIO = (()=>{
   const FREQ = {once:['One-off clean',1],annual:['Annual (1 visit / year)',1],biannual:['Twice yearly (spring & autumn)',2],quarterly:['Quarterly (4 visits / year)',4]};
   const DEF_SET = {quoteRef:'', freq:'once', crew:2, discPct:10, discMin:20, vat:true, rams:true, mewpDay:0, showPhotos:true, showAccess:true, onlyReviewed:false, intro:'', validDays:30, condHeavy:true};
 
-  let list = [], cur = null, sites = {}, tab = 'summary', siteId = null, loaded = false;
+  let list = [], cur = null, sites = {}, tab = 'summary', siteId = null, loaded = false, visits = [];
   let sortKey = 'ref', sortDir = 1, filterStatus = '', search = '', armed = 'site';
   const urls = {}; let urlsAt = 0;
   const pending = {}, chains = {};
@@ -146,6 +146,7 @@ const PORTFOLIO = (()=>{
     const {data, error} = await sb.from('portfolio_sites').select('*').eq('portfolio_id', id).order('ref');
     if(error){ flash('Could not load: ' + error.message); return; }
     cur = p; sites = {}; (data||[]).forEach(s=>{ siteData(s); sites[s.id] = s; });
+    { const v = await sb.from('portfolio_visits').select('*').eq('portfolio_id', id).order('done_on', {ascending:false}); visits = v.error ? [] : (v.data||[]); }
     try{ sessionStorage.setItem('pfCur', id); }catch(e){}
     await signAll();
     tab = wantTab || 'summary'; wantTab = null; siteId = null; render();
@@ -402,7 +403,11 @@ const PORTFOLIO = (()=>{
     const cols = box.querySelectorAll('.pf-grid > .col');
     if(isGroup(s)){ box.querySelectorAll('.pf-ng, .pf-job, #pfPrice').forEach(e=>e.remove()); cols[1].insertAdjacentHTML('afterbegin', subCard(s)); }
     else cols[0].insertAdjacentHTML('beforeend', subCard(s));
+    const ci = s.customer_info || {}, ck = ['site_contact','site_phone','units','access','notes'].filter(k=>ci[k]);
+    if(ck.length) cols[0].querySelector('.card').insertAdjacentHTML('afterend', `<section class="card"><h3 style="margin-top:0">From the customer</h3>
+      <dl class="enq-dl pf-cinfo">${ck.map(k=>`<dt>${esc(FLD[k])}</dt><dd>${esc(ci[k])}</dd>`).join('')}</dl>${ci.updated_at?`<p class="hint" style="margin:6px 0 0">Updated ${fmtD(ci.updated_at)}${ci.updated_by?' by '+esc(ci.updated_by):''} in their login.</p>`:''}</section>`);
     bindSite(s);
+    bindHistory(s);
     bindSubs(s);
     liveViews(s);
   }
@@ -492,7 +497,60 @@ const PORTFOLIO = (()=>{
       <h4 class="pf-h4">Reports &amp; files <small>PDF or image</small></h4>
       <div class="pf-files">${fl.map((f,ix)=>fileRow(f, `data-sharef="${ix}"`, `data-rmf="${ix}"`)).join('') || '<p class="hint" style="margin:0">None yet.</p>'}</div>
       <div class="pf-lenbar"><button class="btn sm" type="button" data-pick="file">+ Add file</button></div>
+      ${j.status==='done' || j.status==='noaccess' ? `<div class="pf-next"><div><b>Visit finished?</b><small>Save it to the work history (date, report, photos) and clear this job ready for the next visit.</small></div><button class="btn pri" type="button" id="pfNextVisit">Start next visit</button></div>` : ''}
+    </section>
+    ${historyCard(s)}`;
+  }
+  /* ---------- work history (supabase/portfolio-history.sql) ---------- */
+  const SVC_LABEL = {gutters:'Gutter clearance', windows:'Window cleaning', roof:'Roof cleaning', pressure:'Pressure washing'};
+  const svcLabel = () => SVC_LABEL[cur.service] || 'Gutter clearance';
+  function historyCard(s){
+    const mine = visits.filter(v=>v.site_id===s.id);
+    return `<section class="card pf-ng"><h3 style="margin-top:0">Work history <small class="hint">${mine.length} visit${mine.length===1?'':'s'}</small></h3>
+      ${mine.length ? `<div class="qlist">${mine.map(v=>`<div class="qitem pf-hv"><div class="m"><b>${v.done_on?fmtD(v.done_on):'No date'} · ${esc(v.services||'')}${v.status==='noaccess'?' · <span class="pf-b bad">Couldn\'t access</span>':''}</b>
+        <small>${esc(v.status==='noaccess' ? (v.reason||'') : (v.work||''))}</small><small>${(v.photos||[]).length} photo${(v.photos||[]).length===1?'':'s'} (${(v.photos||[]).filter(p=>p.share).length} shown) · ${v.report?'report shown':'no report shown'} · added by ${esc(v.created_by_name||'')}</small></div>
+        <div class="qacts"><label class="ck" title="Show this visit in the customer's work history"><input type="checkbox" data-vshare="${v.id}" ${v.shared?'checked':''}>Customer sees it</label>${ROLE==='admin'?`<button class="btn sm del" type="button" data-vdel="${v.id}">Delete</button>`:''}</div></div>`).join('')}</div>`
+        : '<p class="hint">Nothing yet. When a visit is finished, press <b>Start next visit</b> on the job above and it moves here.</p>'}
+      <details class="pf-addv"><summary>Add past or other work</summary>
+        <div class="fields" style="margin-top:8px"><label class="f">Date<input type="date" id="pvDate"></label><label class="f">Service<input id="pvSvc" list="pvSvcs" value="${esc(svcLabel())}"><datalist id="pvSvcs">${['Gutter clearance','Gutter repairs','Window cleaning','Fascia & soffit cleaning','Roof cleaning','Pressure washing','Soft washing'].map(x=>`<option>${x}</option>`).join('')}</datalist></label>
+          <label class="f wide">What was done (the customer sees this)<textarea id="pvWork" rows="2"></textarea></label></div>
+        <label class="ck" style="margin-top:8px"><input type="checkbox" id="pvShare" checked>Customer sees it</label>
+        <div class="vb-actions" style="margin-top:8px"><button class="btn sm pri" type="button" id="pvAdd">Add to history</button></div></details>
     </section>`;
+  }
+  function bindHistory(s){
+    const nv = $('pfNextVisit');
+    if(nv) nv.onclick = async ()=>{
+      if(!confirmInline('pfnv', 'Press again: this visit goes into the work history and the job is cleared for the next one')) return;
+      const j = s.data.job; nv.disabled = true;
+      const rec = {portfolio_id:cur.id, site_id:s.id, done_on:j.done || new Date().toISOString().slice(0,10), status:j.status==='noaccess'?'noaccess':'done', services:svcLabel(),
+        work:j.status==='noaccess' ? null : (j.report.work || WORK_DEFAULT), report:j.shareReport && j.status!=='noaccess' ? j.report : null, reason:j.status==='noaccess' ? (j.reason||null) : null,
+        photos:s.photos.job, shared:true, created_by_name:ME.name};
+      const {data, error} = await sb.from('portfolio_visits').insert(rec).select('*').single();
+      if(error){ nv.disabled = false; flash('Not saved: ' + error.message); return; }
+      visits.unshift(data);
+      s.data.job = {status:'', booked:'', done:'', reason:'', shareReport:false, report:{work:'', condition:'', issues:'', recommend:''}};
+      s.photos.job = []; saveSite(s, 0); render(); flash('Saved to the work history – ready for the next visit');
+    };
+    root().querySelectorAll('[data-vshare]').forEach(b=> b.onchange = async ()=>{
+      const {error} = await sb.from('portfolio_visits').update({shared:b.checked}).eq('id', b.dataset.vshare);
+      if(error){ flash('Not saved: ' + error.message); b.checked = !b.checked; return; }
+      const v = visits.find(x=>x.id===b.dataset.vshare); if(v) v.shared = b.checked; flash(b.checked ? 'The customer can see this visit' : 'Hidden from the customer');
+    });
+    root().querySelectorAll('[data-vdel]').forEach(b=> b.onclick = async ()=>{
+      if(!confirmInline('vd'+b.dataset.vdel, 'Press Delete again to remove this visit from the history')) return;
+      const {error} = await sb.from('portfolio_visits').delete().eq('id', b.dataset.vdel);
+      if(error){ flash('Not deleted: ' + error.message); return; }
+      visits = visits.filter(x=>x.id!==b.dataset.vdel); render();
+    });
+    const add = $('pvAdd'); if(add) add.onclick = async ()=>{
+      const d = $('pvDate').value, svc = $('pvSvc').value.trim(), work = $('pvWork').value.trim();
+      if(!d){ flash('Add the date of the work'); return; } if(!svc){ flash('Say which service'); return; }
+      add.disabled = true;
+      const {data, error} = await sb.from('portfolio_visits').insert({portfolio_id:cur.id, site_id:s.id, done_on:d, status:'done', services:svc, work:work||null, shared:$('pvShare').checked, created_by_name:ME.name}).select('*').single();
+      if(error){ add.disabled = false; flash('Not saved: ' + error.message); return; }
+      visits.push(data); visits.sort((a,b)=>String(b.done_on||'').localeCompare(String(a.done_on||''))); render(); flash('Added to the work history');
+    };
   }
   function priceBox(s, c){
     return `<h3 style="margin-top:0">Price for this property</h3>
@@ -1038,6 +1096,42 @@ const PORTFOLIO = (()=>{
       <small>${fmtD(a.created_at)} · ${esc(a.accepted_by_name||'')}${a.by_staff?' (recorded by staff)':' online'}${+a.disc?` · ${gbp(+a.disc)} portfolio discount`:''}</small>
       ${a.note?`<small>“${esc(a.note)}”</small>`:''}<small class="pf-acc-sites">${a.site_ids.map(nm).map(esc).join(' · ')}</small></div></div>`).join('')}</div>` : '';
   }
+  /* ---------- what the customer asked for / changed (supabase/portfolio-customer-edits.sql) ---------- */
+  const RQS = {open:'Waiting for a price', quoted:'Quoted', closed:'Closed'};
+  const siteName = id => { const x = sites[id]; return x ? `${refOf(x)}. ${x.name||x.address}` : 'Property'; };
+  const atTime = v => { const d = new Date(v); return `${fmtD(v)} ${d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}`; };
+  function reqRow(q){
+    return `<div class="pf-req ${q.status}"><div><b>${esc(siteName(q.site_id))}</b><small>${esc(q.services.join(', '))}${q.timing?' · '+esc(q.timing):''}</small>
+      ${q.details?`<small>“${esc(q.details)}”</small>`:''}<small>${esc(q.requested_by_name||'')} · ${atTime(q.created_at)} · <b>${RQS[q.status]||q.status}</b>${q.closed_by_name?' by '+esc(q.closed_by_name):''}</small>
+      ${q.staff_note?`<small>Reply shown to the customer: ${esc(q.staff_note)}</small>`:''}</div>
+      <div class="acts">${q.status==='open' ? `<button class="btn sm" type="button" data-rqgo="${q.site_id}">Open property</button><button class="btn sm pri" type="button" data-rq="${q.id}" data-to="quoted">Mark quoted</button><button class="btn sm" type="button" data-rq="${q.id}" data-to="closed">Close</button>` : `<button class="btn sm" type="button" data-rq="${q.id}" data-to="open">Reopen</button>`}</div></div>`;
+  }
+  async function loadRequests(){
+    const {data, error} = await sb.from('portfolio_requests').select('*').eq('portfolio_id', cur.id).order('created_at', {ascending:false}).limit(100);
+    const el = $('pfReqList'); if(!el) return;
+    if(error){ el.innerHTML = `<p class="note b">Could not load requests: ${esc(error.message)}</p>`; return; }
+    const rows = data || [];
+    el.innerHTML = rows.length ? `<div class="qlist">${rows.map(reqRow).join('')}</div>` : '<p class="hint" style="margin:0">None yet.</p>';
+    el.querySelectorAll('[data-rqgo]').forEach(b=> b.onclick = ()=>{ siteId = b.dataset.rqgo; tab = 'site'; render(); window.scrollTo(0,0); });
+    el.querySelectorAll('[data-rq]').forEach(b=> b.onclick = async ()=>{
+      const to = b.dataset.to, note = to==='open' ? null : prompt(to==='quoted' ? 'A short reply the customer will see (optional), e.g. "Added to your quote – £85"' : 'Why is it closed? The customer will see this (optional)', '');
+      if(to!=='open' && note===null) return;   // cancelled
+      const upd = {status:to, closed_at: to==='open' ? null : new Date().toISOString(), closed_by_name: to==='open' ? null : ME.name};
+      if(note!==null) upd.staff_note = note.trim() || null;
+      const {error} = await sb.from('portfolio_requests').update(upd).eq('id', b.dataset.rq);
+      if(error){ flash('Not saved: ' + error.message); return; }
+      flash(to==='quoted' ? 'Marked as quoted' : to==='closed' ? 'Request closed' : 'Request reopened'); loadRequests();
+    });
+  }
+  const FLD = {name:'Name', address:'Address', postcode:'Postcode', site_contact:'Site contact', site_phone:'Site contact phone', access:'Access', units:'Flats / units', notes:'Notes'};
+  async function loadChanges(){
+    const {data, error} = await sb.from('portfolio_site_changes').select('*').eq('portfolio_id', cur.id).order('created_at', {ascending:false}).limit(50);
+    const el = $('pfChgList'); if(!el) return;
+    if(error){ el.innerHTML = `<p class="note b">Could not load changes: ${esc(error.message)}</p>`; return; }
+    el.innerHTML = (data||[]).length ? `<div class="qlist">${data.map(c=>`<div class="qitem"><div class="m"><b>${esc(siteName(c.site_id))} · ${esc(FLD[c.field]||c.field)}</b>
+      <small>${c.old_value?`<s>${esc(c.old_value)}</s> → `:''}${c.new_value?esc(c.new_value):'<i>removed</i>'}</small><small>${esc(c.by_name||'')} · ${atTime(c.created_at)}</small></div></div>`).join('')}</div>`
+      : '<p class="hint" style="margin:0">No changes yet.</p>';
+  }
   async function loadActivity(){
     const {data, error} = await sb.rpc('portfolio_activity', {pid:cur.id});
     const el = $('pfActList'); if(!el) return;
@@ -1117,6 +1211,14 @@ const PORTFOLIO = (()=>{
         <div id="pfAccList"></div>
         ${q && Array.isArray(q.items) ? `<div class="pf-tools" style="margin-top:10px"><span class="hint" style="flex:1;margin:0">Customer said yes by email or phone? Record it here.</span><button class="btn" type="button" id="pfAccRec">Record an acceptance</button></div>` : ''}
       </section>
+      <section class="card"><h2>Quote requests</h2>
+        <p class="hint">Work the customer has asked you to price from their login. Price it on the property, share the quote again, then mark the request Quoted.</p>
+        <div id="pfReqList"><p class="hint">Loading…</p></div>
+      </section>
+      <section class="card"><h2>Changes made by the customer</h2>
+        <p class="hint">Property details the customer has updated. Names and addresses change straight away; check anything that affects the price.</p>
+        <div id="pfChgList"><p class="hint">Loading…</p></div>
+      </section>
       <section class="card"><h2>Customer activity</h2>
         <p class="hint">When their logins open the portal and look at the quote. Your previews aren't counted.</p>
         <div id="pfActList"><p class="hint">Loading…</p></div>
@@ -1126,7 +1228,7 @@ const PORTFOLIO = (()=>{
         <div class="pf-files">${cur.files.map((f,ix)=>fileRow(f, `data-psh="${ix}"`, `data-prm="${ix}"`)).join('') || '<p class="hint" style="margin:0">None yet.</p>'}</div>
         <div class="pf-lenbar"><button class="btn sm" type="button" id="pfPAdd">+ Add document</button><input type="file" id="pfPFile" accept="application/pdf,image/*" multiple hidden></div>
       </section></div>`;
-    loadAcceptances(); loadActivity();
+    loadAcceptances(); loadActivity(); loadRequests(); loadChanges();
     if($('pfAccRec')) $('pfAccRec').onclick = recordAcceptance;
     $('pfPreview').onclick = ()=>{ if(typeof PORTAL==='undefined'){ flash('Customer view is not available'); return; } PORTAL.preview(cur.id); };
     $('pfQPub').onclick = async ()=>{
