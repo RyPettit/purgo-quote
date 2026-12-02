@@ -237,7 +237,7 @@ const ACCOUNTS = (()=>{
   function renderDetail(){
     const a = detail.acc;
     const nJobs = detail.jobsData ? detail.jobsData.jobs.filter(j=>j.status!=='ended').length : 0;
-    const tabs = [['overview','Overview'], ...(typeof JOBS!=='undefined' ? [['jobs',`Jobs (${nJobs})`]] : []), ['quotes',`Quotes (${detail.quotes.length})`],['invoices', detail.invoiceData ? `Invoices (${detail.invoiceData.invoices.filter(i=>i.status!=='void').length})` : 'Invoices'],['comms',`Communication (${detail.comms.length})`]];
+    const tabs = [['overview','Overview'], ...(typeof JOBS!=='undefined' ? [['jobs',`Jobs (${nJobs})`]] : []), ['quotes',`Quotes (${detail.quotes.length})`],['invoices', detail.invoiceData ? `Invoices (${detail.invoiceData.invoices.filter(i=>i.status!=='void').length})` : 'Invoices'],['comms',`Communication (${detail.comms.length})`], ...(a.kind==='com' ? [['portal','Customer portal']] : [])];
     const tel = a.phone ? `<a class="btn" href="tel:${esc(digits(a.phone))}" data-log-call>Call</a>` : '';
     const mail = (a.email || detail.contacts.some(c=>c.email) || typeof MAIL!=='undefined') ? `<button class="btn" type="button" id="acEmail">Email</button>` : '';
     root().innerHTML = `
@@ -249,7 +249,7 @@ const ACCOUNTS = (()=>{
       <div class="vb-actions">${tel}${mail}<button class="btn" type="button" id="acLog">Log contact</button><button class="btn pri" type="button" id="acQuote">New quote</button></div></div>
     ${stats()}
     <div class="pf-rtabs ac-tabs">${tabs.map(([k,v])=>`<button type="button" data-actab="${k}" class="${tab===k?'on':''}">${v}</button>`).join('')}</div>
-    <div class="ac-body">${({overview:tabOverview, jobs:()=>JOBS.accountHTML(detail), quotes:tabQuotes, invoices:tabInvoices, comms:tabComms}[tab]||tabOverview)()}</div>`;
+    <div class="ac-body">${({overview:tabOverview, jobs:()=>JOBS.accountHTML(detail), quotes:tabQuotes, invoices:tabInvoices, comms:tabComms, portal:tabPortal}[tab]||tabOverview)()}</div>`;
     $('acBack').onclick = back;
     root().querySelectorAll('[data-actab]').forEach(b=> b.onclick = ()=> setTab(b.dataset.actab));
     $('acQuote').onclick = ()=> newQuote(null);
@@ -263,6 +263,106 @@ const ACCOUNTS = (()=>{
     wire();
     if(tab==='jobs' && typeof JOBS!=='undefined') JOBS.wireAccount(detail, reload);
     if(tab==='invoices' && typeof INVOICES!=='undefined') INVOICES.wireAccount(detail, reload);
+    if(tab==='portal') wirePortal();
+  }
+
+  /* ---------- Customer portal: logins, requests and activity for this account ---------- */
+  let portalNote = null;   // {acc, html}: the result of the last invite / password link
+  async function portalFn(body){
+    const {data, error} = await sb.functions.invoke('customer-accounts', {body:Object.assign({accountId:detail.acc.id}, body)});
+    if(error){ let m = error.message; try{ const j = await error.context.json(); if(j && j.error) m = j.error; }catch(e){} throw new Error(m); }
+    if(data && data.error) throw new Error(data.error);
+    return data;
+  }
+  function tabPortal(){
+    const a = detail.acc, admin = ROLE==='admin';
+    return `<div class="ac-grid">
+      <section class="card"><h2>Logins</h2>
+        <p class="hint">People at ${esc(a.name)} who can sign in to the customer portal. They see everything on this account: sites, regular work, visits booked and done, quotes, invoices${detail.portfolios.length?' and the portfolio':''}. They can update their details, ask for quotes and add colleagues themselves.</p>
+        <div id="ppList"><p class="hint">Loading…</p></div>
+        ${admin ? `<h3>Invite someone</h3>
+        <div class="fields"><label class="f">Name<input id="ppName" placeholder="e.g. Sarah Jones" maxlength="80"></label><label class="f">Email<input id="ppEmail" type="email" autocapitalize="off" spellcheck="false" maxlength="200"></label></div>
+        <div class="pf-tools" style="margin-top:10px"><span class="hint" style="flex:1;margin:0">They're emailed straight away: a welcome to the portal, what they can do in it and who we are, with a link to choose their own password (it works for 7 days). The wording is in Admin → Reminders.</span><button class="btn pri" type="button" id="ppAdd">Invite</button></div>
+        <div id="ppNote">${portalNote && portalNote.acc===a.id ? portalNote.html : ''}</div>` : `<p class="note w">Only an admin can invite or remove customer logins.</p>`}
+        <div class="pf-tools" style="margin-top:14px"><span style="flex:1"></span><button class="btn" type="button" id="ppPreview">Preview as the customer</button></div>
+      </section>
+      <div class="col">
+        <section class="card"><h2>Requests from the portal</h2><div id="ppReq"><p class="hint">Loading…</p></div></section>
+        <section class="card"><h2>Activity</h2><div id="ppAct"><p class="hint">Loading…</p></div></section>
+      </div></div>`;
+  }
+  function portalLinkNote(who, link, kind){
+    return `<div class="pf-login"><b>The email didn't send (check Admin → Email)</b><p class="hint" style="margin:4px 0 8px">Send ${who} this link privately so they can ${kind==='welcome'?'choose their password':'set a new password'}. It works once, for 7 days.</p><pre>${esc(link)}</pre>
+      <div class="pf-tools" style="margin-top:8px"><span style="flex:1"></span><button class="btn pri" type="button" data-copylink="${esc(link)}">Copy link</button></div></div>`;
+  }
+  function showPortalNote(html){
+    portalNote = {acc:detail.acc.id, html}; const el = $('ppNote'); if(!el) return; el.innerHTML = html;
+    el.querySelectorAll('[data-copylink]').forEach(b=> b.onclick = async ()=>{ try{ await navigator.clipboard.writeText(b.dataset.copylink); flash('Copied'); }catch(e){ flash('Copy was blocked by the browser'); } });
+  }
+  async function wirePortal(){
+    const a = detail.acc, admin = ROLE==='admin';
+    $('ppPreview').onclick = ()=>{ if(typeof PORTAL!=='undefined') PORTAL.previewAccount(a.id); };
+    if(portalNote && portalNote.acc===a.id) showPortalNote(portalNote.html);
+    const add = $('ppAdd'); if(add) add.onclick = async ()=>{
+      const name = $('ppName').value.trim(), email = $('ppEmail').value.trim();
+      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ flash('Enter their email address'); return; }
+      add.disabled = true; add.textContent = 'Sending…';
+      try{
+        const r = await portalFn({action:'create', email, name}), who = esc(name || email);
+        showPortalNote(r.emailed
+          ? `<p class="note g">${r.existing ? `${who} already had a customer login, so they can now see this account too. We've emailed them to let them know.` : `Invitation emailed to ${esc(email.toLowerCase())}. They'll choose their own password from the link in the email.`}</p>`
+          : r.link ? portalLinkNote(who, r.link, 'welcome') : `<p class="note w">${who} already had a customer login and can now see this account, but the email didn't send (Admin → Email). Let them know yourself.</p>`);
+        flash(r.emailed ? 'Invitation sent' : 'Login made – email not sent');
+        $('ppName').value = ''; $('ppEmail').value = ''; loadLogins();
+      }catch(e){ flash(e.message); showPortalNote(`<p class="note b">${esc(e.message)}</p>`); }
+      add.disabled = false; add.textContent = 'Invite';
+    };
+    loadLogins(); loadPortalRequests(); loadPortalActivity();
+    async function loadLogins(){
+      const el = $('ppList'); if(!el) return;
+      try{
+        const r = await portalFn({action:'list'}), cs = r.customers || [];
+        if(!$('ppList')) return;
+        el.innerHTML = cs.length ? `<div class="qlist">${cs.map(c=>`<div class="qitem"><div class="m"><b>${esc(c.name||c.email)}</b><small>${esc(c.email)}${c.active?'':' · switched off'}</small><small>${c.lastSignIn?'Last signed in '+fmtD(c.lastSignIn):'Not signed in yet'} · added ${fmtD(c.added)}${c.addedBy?' by '+esc(c.addedBy):''}</small></div><span></span>
+          ${admin?`<div class="qacts"><button class="btn sm" type="button" data-ppreset="${c.userId}" title="Emails them a link to set a new password">Email password link</button><button class="btn sm del" type="button" data-pprm="${c.userId}">Remove</button></div>`:''}</div>`).join('')}</div>` : '<p class="hint">No logins yet.</p>';
+        el.querySelectorAll('[data-ppreset]').forEach(b=> b.onclick = async ()=>{
+          const c = cs.find(x=>x.userId===b.dataset.ppreset);
+          if(!confirmInline('ppr'+c.userId, `Press again to email ${c.name||c.email} a link to set a new password. Their current password keeps working until they do.`)) return;
+          try{ const r = await portalFn({action:'reset', userId:c.userId});
+            showPortalNote(r.emailed ? `<p class="note g">Password link emailed to ${esc(c.email)}.</p>` : portalLinkNote(esc(c.name||c.email), r.link, 'reset'));
+            flash(r.emailed ? 'Password link sent' : 'Email not sent'); }catch(e){ flash(e.message); }
+        });
+        el.querySelectorAll('[data-pprm]').forEach(b=> b.onclick = async ()=>{
+          const c = cs.find(x=>x.userId===b.dataset.pprm);
+          if(!confirmInline('ppm'+c.userId, `Press Remove again to stop ${c.name||c.email} signing in to this account.`)) return;
+          try{ const r = await portalFn({action:'remove', userId:c.userId}); flash(r.switchedOff ? 'Removed – their login is switched off' : 'Removed from this account'); loadLogins(); }catch(e){ flash(e.message); }
+        });
+      }catch(e){ if($('ppList')) $('ppList').innerHTML = `<p class="note b">Could not load logins: ${esc(e.message)}</p>`; }
+    }
+    async function loadPortalRequests(){
+      const {data, error} = await sb.from('portfolio_requests').select('*').eq('account_id', a.id).is('portfolio_id', null).order('created_at', {ascending:false}).limit(50);
+      const el = $('ppReq'); if(!el) return;
+      if(error){ el.innerHTML = `<p class="note b">${esc(error.message)}</p>`; return; }
+      const RS = {open:['Waiting for a price','sent'], quoted:['Quoted','accepted'], closed:['Closed','draft']};
+      el.innerHTML = (data||[]).length ? `<div class="qlist">${data.map(q=>`<div class="qitem"><div class="m"><b>${esc((q.services||[]).join(', '))}</b><small>${esc(q.address||'')}</small><small>${esc(q.requested_by_name||'')} · ${fmtD(q.created_at)}${q.timing?' · '+esc(q.timing):''}</small>${q.details?`<small>${esc(q.details)}</small>`:''}</div>
+        <span class="pill ${(RS[q.status]||RS.open)[1]}">${(RS[q.status]||RS.open)[0]}</span>
+        <div class="qacts">${q.status==='open'?`<button class="btn sm" type="button" data-rqst="quoted" data-rq="${q.id}">Mark quoted</button><button class="btn sm" type="button" data-rqst="closed" data-rq="${q.id}">Close</button>`:`<button class="btn sm" type="button" data-rqst="open" data-rq="${q.id}">Reopen</button>`}</div></div>`).join('')}</div>`
+        : '<p class="hint" style="margin:0">None yet. When they ask for a quote from their login, it shows here (and in the bell).</p>';
+      el.querySelectorAll('[data-rqst]').forEach(b=> b.onclick = async ()=>{
+        const st = b.dataset.rqst, upd = {status:st, closed_by_name: st==='open' ? null : ME.name, closed_at: st==='open' ? null : new Date().toISOString()};
+        const {error} = await sb.from('portfolio_requests').update(upd).eq('id', b.dataset.rq);
+        if(error){ flash('Not saved: ' + error.message); return; } loadPortalRequests();
+      });
+    }
+    async function loadPortalActivity(){
+      const {data, error} = await sb.rpc('account_portal_activity', {acc:a.id});
+      const el = $('ppAct'); if(!el) return;
+      if(error){ el.innerHTML = `<p class="note b">${esc(error.message)}</p>`; return; }
+      const at = v => { const d = new Date(v); return `${fmtD(v)} ${d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}`; };
+      const what = {portal_open:'Signed in to the portal', portfolio_quote_view:'Looked at the portfolio quote', quote_view:'Opened a quote link'};
+      el.innerHTML = (data||[]).length ? `<div class="qlist">${data.slice(0,25).map(r=>`<div class="qitem"><div class="m"><b>${esc(what[r.kind]||r.kind)}</b><small>${esc(r.who||'')} · ${at(r.created_at)}</small></div></div>`).join('')}</div>`
+        : '<p class="hint" style="margin:0">Nothing yet.</p>';
+    }
   }
 
   /* ---------- Overview: details, contacts, properties ---------- */

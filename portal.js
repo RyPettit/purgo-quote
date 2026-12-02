@@ -1,9 +1,11 @@
 /* =====================================================================
-   Purgō customer portal: what a customer (e.g. a block manager) sees
-   when they sign in. Read-only. Everything comes from the database
-   function customer_portfolio(), which only returns what staff have
-   chosen to share: job progress, ticked reports, photos and files, and
-   the published quote. Staff can open the same view as a preview.
+   Purgō customer portal: what a commercial customer sees when they sign in.
+   A login belongs to a customer account (account_customers). The account home
+   comes from customer_account(): their sites, regular work, visits booked and done,
+   quotes, invoices and portfolios. A portfolio opens in its own view, from
+   customer_portfolio(), which only returns what staff have chosen to share: job
+   progress, ticked reports, photos and files, and the published quote.
+   Staff can open both as a preview.
    The customer can accept the quote online: all of it or property by property
    (portfolio_accept(), supabase/portfolio-accept.sql).
    Uses from purgo.js: $, esc, sb, ME, ROLE, show, flash, isNetErr
@@ -21,6 +23,7 @@ const PORTAL = (()=>{
   }
   const COND = {light:'Light – routine debris', moderate:'Moderate – full in places', heavy:'Heavy – blocked / overflowing', veg:'Vegetation growing'};
   let list = null, P = null, tab = 'overview', siteId = null, previewOf = null, filter = null, q = '', keepTab = false;
+  let accList = null, A = null, aTab = 'overview', aSite = null, previewAcc = null, aAsk = null;
   const urls = {};
   const root = () => $('view-portal');
   const fmtD = v => { if(!v) return ''; const d = new Date(v); return isNaN(d) ? '' : d.toLocaleDateString('en-GB', {day:'numeric', month:'long', year:'numeric'}); };
@@ -30,11 +33,17 @@ const PORTAL = (()=>{
 
   async function onShow(){
     if(previewOf){ if(!P) return open(previewOf); return render(); }
+    if(previewAcc && !A) return openAccount(previewAcc);
     if(P) return render();
+    if(A) return renderA();
     root().innerHTML = `<section class="card"><p class="hint">Loading…</p></section>`;
     try{
-      const {data, error} = await sb.rpc('customer_portfolios'); if(error) throw error;
-      list = data || [];
+      const {data, error} = await sb.rpc('customer_accounts'); if(error) throw error;
+      accList = data || [];
+      if(accList.length===1) return openAccount(accList[0].id);
+      if(accList.length>1) return renderAccList();
+      const r = await sb.rpc('customer_portfolios'); if(r.error) throw r.error;   // older logins linked to a portfolio only
+      list = r.data || [];
     }catch(e){ root().innerHTML = `<section class="card"><p class="note b">${isNetErr(e) ? 'No connection. Check your internet and try again.' : 'Could not load your account: ' + esc(e.message||e)}</p><div style="margin-top:10px"><button class="btn" type="button" id="ptRetry">Try again</button></div></section>`; $('ptRetry').onclick = onShow; return; }
     if(list.length===1) return open(list[0].id);
     renderList();
@@ -73,14 +82,16 @@ const PORTAL = (()=>{
     if(Date.now() - P.loadedAt > 5*3600e3) return open(P.id);   // photo links last 6 hours
     const S = P.sites, n = k => S.filter(s=>js(s)===k).length;
     const done = n('done');
-    const tabs = [['overview','Overview'],['sites','Properties'],['history','Work history'],...(P.quote?[['quote','Quote']]:[]),['account','Account']];
+    const tabs = [['overview','Overview'],['sites','Properties'],['history','Work history'],...(P.quote?[['quote','Quote']]:[]),...(A?[]:[['account','Account']])];
+    if(A && tab==='account') tab = 'overview';
     root().innerHTML = `
-      ${previewOf ? `<div class="pt-preview pf-noprint"><b>Preview</b> – this is exactly what the customer sees. <button class="btn sm" type="button" id="ptBackStaff">← Back to the portfolio</button></div>` : ''}
-      <div class="viewbar pf-noprint"><div>${!previewOf && list && list.length>1 ? `<p class="hint" style="margin:0"><a href="#" id="ptAll">← All</a></p>` : ''}<h2 class="vtitle">${esc(P.name)}</h2><p class="sub">${esc(P.client||'')} · ${S.length} properties</p></div>
+      ${previewOf ? `<div class="pt-preview pf-noprint"><b>Preview</b> – this is exactly what the customer sees. <button class="btn sm" type="button" id="ptBackStaff">← Back to the portfolio</button></div>` : previewAcc ? `<div class="pt-preview pf-noprint"><b>Preview</b> – this is exactly what the customer sees.</div>` : ''}
+      <div class="viewbar pf-noprint"><div>${A ? `<p class="hint" style="margin:0"><a href="#" id="ptToAcc">← ${esc(A.name)}</a></p>` : !previewOf && list && list.length>1 ? `<p class="hint" style="margin:0"><a href="#" id="ptAll">← All</a></p>` : ''}<h2 class="vtitle">${esc(P.name)}</h2><p class="sub">${esc(P.client||'')} · ${S.length} properties</p></div>
         <div class="vb-actions"><div class="seg" id="ptTabs">${tabs.map(([k,l])=>`<button type="button" data-t="${k}" class="${tab===k?'on':''}">${l}</button>`).join('')}</div></div></div>
       <div id="ptBody"></div>`;
     const back = $('ptBackStaff'); if(back) back.onclick = ()=>{ previewOf = null; P = null; show('portfolio'); };
     const all = $('ptAll'); if(all) all.onclick = e=>{ e.preventDefault(); renderList(); };
+    const toAcc = $('ptToAcc'); if(toAcc) toAcc.onclick = e=>{ e.preventDefault(); P = null; renderA(); window.scrollTo(0,0); };
     root().querySelectorAll('#ptTabs button').forEach(b=> b.onclick = ()=>{ tab = b.dataset.t; siteId = null; render(); window.scrollTo(0,0); });
     const box = $('ptBody');
     if(siteId) return renderSite(box);
@@ -221,29 +232,201 @@ const PORTAL = (()=>{
     $('ptLb').onclick = ()=> $('ptLb').hidden = true;
   }
 
+
+  /* =================== the account home =================== */
+  const SVC = {windows:'Window cleaning', gutters:'Gutter clearance', roof:'Roof cleaning', pressure:'Pressure washing', other:'Other work'};
+  const svcName = j => j.title ? `${SVC[j.service]||'Work'} – ${j.title}` : (SVC[j.service]||'Work');
+  const freq = j => j.monthly ? 'Every month' : j.weeks ? `Every ${j.weeks} weeks` : 'One-off';
+  const today = () => new Date().toISOString().slice(0,10);
+  const invNo = n => `${window.PURGO_DEV?'DEV-':''}INV-${n}`;
+  const qNo = x => x.no ? `${window.PURGO_DEV?'DEV-':''}PQ-${x.no}` : (x.ref||'Quote');
+  const addr = x => [x.line, x.postcode].filter(Boolean).join(', ');
+  const VST = {booked:['Booked','booked'], done:['Done','done'], skipped:['Not done','bad']};
+  const qSt = x => x.status==='accepted' ? ['Accepted','done'] : x.status==='declined' ? ['Declined','todo'] : ['Waiting for you','warn'];
+  const left = i => Math.max(0, Math.round(((+i.total||0) - (+i.paid||0))*100)/100);
+  const iSt = i => left(i) <= 0 ? ['Paid','done'] : i.due && i.due < today() ? ['Overdue','bad'] : +i.paid>0 ? ['Part paid','warn'] : ['To pay','warn'];
+  const dueTxt = i => i.due && i.date && i.due <= i.date ? 'due on completion' : i.due ? `due ${fmtD(i.due)}` : '';
+
+  function renderAccList(){
+    A = null; P = null;
+    root().innerHTML = `<div class="viewbar"><div><h2 class="vtitle">Welcome${ME && ME.name ? ', ' + esc(ME.name.split(' ')[0]) : ''}</h2><p class="sub">Your accounts with Purgō</p></div></div>
+      <section class="card"><div class="qlist">${accList.map(a=>`<div class="qitem pt-li" data-acc="${a.id}"><div class="m"><b>${esc(a.name)}</b></div><span></span><button class="btn sm" type="button">Open</button></div>`).join('')}</div></section>${pwBox()}`;
+    root().querySelectorAll('[data-acc]').forEach(r=> r.onclick = ()=> openAccount(r.dataset.acc));
+    bindPw();
+  }
+  async function openAccount(id, keep){
+    if(!A || A.id!==id){ team = null; newLogin = null; editAcc = false; aAsk = null; }
+    root().innerHTML = `<section class="card"><p class="hint">Loading…</p></section>`;
+    try{ const {data, error} = await sb.rpc('customer_account', {acc:id}); if(error) throw error; if(!data) throw new Error('Not found'); A = data; }
+    catch(e){ root().innerHTML = `<section class="card"><p class="note b">${isNetErr(e) ? 'No connection. Check your internet and try again.' : 'Could not open your account: ' + esc(e.message||e)}</p><div style="margin-top:10px"><button class="btn" type="button" id="ptRetry">Try again</button></div></section>`; $('ptRetry').onclick = ()=>openAccount(id); return; }
+    P = null;
+    if(!keep){ aTab = 'overview'; aSite = null; }
+    renderA();
+  }
+  // sites: the account's addresses, plus any work at an address that isn't one of them
+  function siteList(){
+    const S = (A.sites||[]).map(x=>({id:x.id, line:x.line, postcode:x.postcode}));
+    const key = x => (String(x.line||'').toLowerCase().replace(/\s+/g,' ').trim() + '|' + String(x.postcode||'').toUpperCase().replace(/\s/g,''));
+    const byKey = new Map(S.map(x=>[key(x), x]));
+    for(const j of [...(A.jobs||[]), ...(A.visits||[])]){
+      if(j.site && S.some(x=>x.id===j.site)) continue;
+      const k = key(j); if(!j.line && !j.postcode) continue;
+      if(!byKey.has(k)){ const x = {id:'k:'+k, line:j.line, postcode:j.postcode}; S.push(x); byKey.set(k, x); }
+    }
+    S.forEach(x=>{ const k = key(x), at = o => (o.site ? o.site===x.id : false) || key(o)===k;
+      x.jobs = (A.jobs||[]).filter(at); x.visits = (A.visits||[]).filter(at); });
+    return S.sort((a,b)=>String(a.line||'').localeCompare(String(b.line||'')));
+  }
+  function renderA(){
+    if(!A) return onShow();
+    const V = A.visits||[], up = V.filter(v=>v.status==='booked' && v.date>=today()).sort((a,b)=>a.date.localeCompare(b.date));
+    const tabs = [['overview','Overview'],['sites','Sites'],['visits','Visits'],['quotes','Quotes'],['invoices','Invoices'],['account','Account']];
+    root().innerHTML = `
+      ${previewAcc ? `<div class="pt-preview pf-noprint"><b>Preview</b> – this is exactly what the customer sees. <button class="btn sm" type="button" id="ptBackAcc">← Back to the account</button></div>` : ''}
+      <div class="viewbar pf-noprint"><div>${!previewAcc && accList && accList.length>1 ? `<p class="hint" style="margin:0"><a href="#" id="ptAccAll">← All accounts</a></p>` : ''}<h2 class="vtitle">${esc(A.name)}</h2><p class="sub">Your account with Purgō</p></div>
+        <div class="vb-actions"><div class="seg" id="ptATabs">${tabs.map(([k,l])=>`<button type="button" data-t="${k}" class="${aTab===k?'on':''}">${l}</button>`).join('')}</div></div></div>
+      <div id="ptABody"></div>`;
+    const bk = $('ptBackAcc'); if(bk) bk.onclick = ()=>{ const id = previewAcc; previewAcc = null; A = null; if(typeof ACCOUNTS!=='undefined') ACCOUNTS.open(id); else show('accounts'); };
+    const al = $('ptAccAll'); if(al) al.onclick = e=>{ e.preventDefault(); renderAccList(); };
+    root().querySelectorAll('#ptATabs button').forEach(b=> b.onclick = ()=>{ aTab = b.dataset.t; aSite = null; aAsk = null; renderA(); window.scrollTo(0,0); });
+    const box = $('ptABody');
+    if(aTab==='sites') return aSite ? renderASite(box) : renderASites(box);
+    if(aTab==='visits') return renderAVisits(box);
+    if(aTab==='quotes') return renderAQuotes(box);
+    if(aTab==='invoices') return renderAInvoices(box);
+    if(aTab==='account') return renderAccount(box);
+    renderAOverview(box, up);
+  }
+  const vLine = v => `<div class="pt-line pt-vl"><b>${fmtD(v.date)}${v.time&&v.status==='booked'?` <small>around ${esc(String(v.time).slice(0,5))}</small>`:''}</b><small>${esc(svcName(v))} · ${esc(addr(v))}</small><small><span class="pt-st ${(VST[v.status]||VST.booked)[1]}">${(VST[v.status]||VST.booked)[0]}</span></small></div>`;
+  const qLine = x => `<div class="qitem"><div class="m"><b>${esc(qNo(x))}${x.address?' · '+esc(x.address):''}</b><small>${gbp(+x.total||0)} · sent ${fmtD(x.shared)}${x.accepted?' · accepted '+fmtD(x.accepted):''}</small></div><span class="pt-st ${qSt(x)[1]}">${qSt(x)[0]}</span><div class="qacts"><a class="btn sm ${x.status==='sent'?'pri':''}" href="/q?t=${esc(x.token)}" target="_blank" rel="noopener">${x.status==='sent'?'View and accept':'View'}</a></div></div>`;
+  const iLine = i => `<div class="qitem"><div class="m"><b>${esc(invNo(i.no))}</b><small>${fmtD(i.date)} · ${gbp(+i.total||0)}${left(i)>0?` · ${dueTxt(i)}`:''}${+i.paid>0&&left(i)>0?` · ${gbp(left(i))} left to pay`:''}</small></div><span class="pt-st ${iSt(i)[1]}">${iSt(i)[0]}</span><div class="qacts"><a class="btn sm ${left(i)>0?'pri':''}" href="/i?t=${esc(i.token)}" target="_blank" rel="noopener">${left(i)>0?'View and pay':'View'}</a></div></div>`;
+  function renderAOverview(box, up){
+    const V = A.visits||[], done = V.filter(v=>v.status==='done'), Q = A.quotes||[], I = A.invoices||[], PF = A.portfolios||[];
+    const qWait = Q.filter(x=>x.status==='sent'), owe = I.filter(i=>left(i)>0), overdue = owe.filter(i=>i.due && i.due<today());
+    const pfWait = PF.reduce((t,p)=>t+(+p.to_accept||0),0), openReq = (A.requests||[]).filter(r=>r.status==='open');
+    const yr = new Date(Date.now()-365*864e5).toISOString().slice(0,10);
+    box.innerHTML = `
+      <section class="card"><div class="pt-counts pt-counts-a">
+        <button type="button" class="pt-cnt" data-go="visits"><b>${up.length}</b><span>Visits coming up</span></button>
+        <button type="button" class="pt-cnt good" data-go="visits"><b>${done.filter(v=>v.date>=yr).length}</b><span>Visits done this year</span></button>
+        <button type="button" class="pt-cnt ${qWait.length+pfWait?'warn':''}" data-go="quotes"><b>${qWait.length+pfWait}</b><span>Quotes to accept</span></button>
+        <button type="button" class="pt-cnt ${overdue.length?'bad':owe.length?'warn':''}" data-go="invoices"><b>${gbp(owe.reduce((t,i)=>t+left(i),0))}</b><span>${overdue.length?`To pay (${overdue.length} overdue)`:'To pay'}</span></button>
+      </div></section>
+      ${PF.map(p=>`<section class="card pt-accept-cta"><div><h3 style="margin:0">${esc(p.name)}</h3><p class="hint" style="margin:4px 0 0">${p.total} propert${p.total===1?'y':'ies'} · ${p.done} completed${p.to_accept?` · <b>${p.to_accept} quoted, waiting for you</b>`:''}</p></div><button class="btn pri" type="button" data-pf="${p.id}">Open</button></section>`).join('')}
+      ${qWait.length ? `<section class="card"><h3 style="margin-top:0">Quotes waiting for you</h3><div class="qlist">${qWait.map(qLine).join('')}</div></section>` : ''}
+      ${owe.length ? `<section class="card"><h3 style="margin-top:0">To pay</h3><div class="qlist">${owe.map(iLine).join('')}</div></section>` : ''}
+      <div class="pt-grid">
+        <section class="card"><h3 style="margin-top:0">Coming up</h3>${up.length ? up.slice(0,6).map(vLine).join('') : '<p class="hint">No visits booked at the moment.</p>'}</section>
+        <section class="card"><h3 style="margin-top:0">Recently done</h3>${done.length ? done.slice(0,6).map(vLine).join('') : '<p class="hint">Nothing done yet.</p>'}</section>
+        <section class="card"><h3 style="margin-top:0">Need something else?</h3><p class="hint">Ask us to quote for more work at one of your sites, or somewhere new.</p>
+          ${openReq.length ? `<div class="pt-req-list">${openReq.map(reqLine).join('')}</div>` : ''}
+          <div style="margin-top:10px"><button class="btn pri" type="button" id="ptAskNew">Request a quote</button></div></section>
+      </div>`;
+    box.querySelectorAll('[data-go]').forEach(b=> b.onclick = ()=>{ aTab = b.dataset.go; renderA(); window.scrollTo(0,0); });
+    box.querySelectorAll('[data-pf]').forEach(b=> b.onclick = ()=> open(b.dataset.pf));
+    $('ptAskNew').onclick = ()=>{ aTab = 'sites'; aSite = null; aAsk = 'any'; renderA(); window.scrollTo(0,0); };
+  }
+  const RQS = {open:['Requested','booked'], quoted:['Quoted','done'], closed:['Closed','todo']};
+  const reqLine = q => `<div class="pt-req"><div><b>${esc((q.services||[]).join(', '))}</b><small>${esc(q.address||'')} · asked ${fmtD(q.at)}${q.timing?' · '+esc(q.timing):''}</small>${q.reply?`<small class="pt-req-reply">Purgō: ${esc(q.reply)}</small>`:''}</div><span class="pt-st ${(RQS[q.status]||RQS.open)[1]}">${(RQS[q.status]||RQS.open)[0]}</span></div>`;
+
+  function renderASites(box){
+    const S = siteList(), PF = A.portfolios||[];
+    box.innerHTML = `${aAsk ? askHTML(null) : ''}
+      <section class="card"><div class="svc-head"><h3 style="margin:0">Your sites</h3>${aAsk?'':'<button class="btn sm pri" type="button" id="ptAsk">Request a quote</button>'}</div>
+      ${S.length ? `<div class="pf-tbl" style="margin-top:10px"><table class="pt-tbl"><thead><tr><th>Site</th><th>Regular work</th><th>Next visit</th><th>Last done</th></tr></thead><tbody>${S.map(x=>{
+        const nx = x.visits.filter(v=>v.status==='booked' && v.date>=today()).sort((a,b)=>a.date.localeCompare(b.date))[0], ld = x.visits.find(v=>v.status==='done');
+        return `<tr data-asite="${esc(x.id)}"><td><b>${esc(x.line||'Site')}</b><small>${esc(x.postcode||'')}</small></td><td>${x.jobs.length ? x.jobs.map(j=>`${esc(SVC[j.service]||'Work')} <small>${esc(freq(j))}</small>`).join('<br>') : '<small>–</small>'}</td><td>${nx?fmtD(nx.date):'<small>–</small>'}</td><td>${ld?fmtD(ld.date):'<small>–</small>'}</td></tr>`; }).join('')}</tbody></table></div>`
+        : `<p class="hint">${PF.length ? 'Your properties are in your portfolio (Overview → Open).' : 'No sites yet.'}</p>`}</section>
+      ${PF.length && S.length ? `<p class="hint">Properties in ${PF.map(p=>esc(p.name)).join(', ')} are in the portfolio (Overview → Open).</p>` : ''}`;
+    box.querySelectorAll('[data-asite]').forEach(r=> r.onclick = ()=>{ aSite = r.dataset.asite; aAsk = null; renderA(); window.scrollTo(0,0); });
+    const ask = $('ptAsk'); if(ask) ask.onclick = ()=>{ aAsk = 'any'; renderA(); };
+    bindAsk(null);
+  }
+  function renderASite(box){
+    const x = siteList().find(s=>s.id===aSite); if(!x){ aSite = null; return renderA(); }
+    const up = x.visits.filter(v=>v.status==='booked' && v.date>=today()).sort((a,b)=>a.date.localeCompare(b.date)), past = x.visits.filter(v=>v.status!=='booked' || v.date<today());
+    const real = !String(x.id).startsWith('k:'), reqs = (A.requests||[]).filter(q=> real ? q.site===x.id : String(q.address||'').toLowerCase().startsWith(String(x.line||'').toLowerCase()));
+    box.innerHTML = `<p class="hint pf-noprint" style="margin:0 0 8px"><a href="#" id="ptSBack">← All sites</a></p>
+      <section class="card"><p class="hint" style="margin:0">SITE</p><h2 class="vtitle" style="font-size:1.35rem">${esc(x.line||'Site')}</h2><p class="sub">${esc(x.postcode||'')}</p></section>
+      <section class="card"><h3 style="margin-top:0">Regular work</h3>${x.jobs.length ? `<div class="qlist">${x.jobs.map(j=>`<div class="qitem"><div class="m"><b>${esc(svcName(j))}</b><small>${esc(freq(j))}${j.status==='paused'?' · paused':''}${j.next_due&&j.status==='active'?' · next due '+fmtD(j.next_due):''}</small></div><span></span><b>${gbp(+j.price||0)}</b></div>`).join('')}</div>` : '<p class="hint">No regular work here.</p>'}</section>
+      <div class="pt-grid"><section class="card"><h3 style="margin-top:0">Coming up</h3>${up.length ? up.map(vLine).join('') : '<p class="hint">Nothing booked.</p>'}</section>
+        <section class="card"><h3 style="margin-top:0">Work history</h3>${past.length ? past.map(vLine).join('') : '<p class="hint">No visits yet.</p>'}</section></div>
+      ${aAsk ? askHTML(x) : `<section class="card"><div class="svc-head"><h3 style="margin:0">Other work at this site</h3><button class="btn sm pri pf-noprint" type="button" id="ptAsk">Request a quote</button></div>${reqs.length ? `<div class="pt-req-list">${reqs.map(reqLine).join('')}</div>` : '<p class="hint" style="margin:8px 0 0">Need windows, roof, gutters, paths or anything else here? Ask for a quote and we\'ll price it.</p>'}</section>`}`;
+    $('ptSBack').onclick = e=>{ e.preventDefault(); aSite = null; aAsk = null; renderA(); };
+    const ask = $('ptAsk'); if(ask) ask.onclick = ()=>{ aAsk = x.id; renderA(); };
+    bindAsk(x);
+  }
+  function askHTML(x){
+    const S = (A.sites||[]);
+    return `<section class="card pf-noprint"><h3 style="margin-top:0">Request a quote</h3>
+      ${x ? `<p class="hint">At ${esc(addr(x))}.</p>` : `<div class="fields"><label class="f wide">Where<select id="rqSite">${S.map(s=>`<option value="${s.id}">${esc(addr(s))}</option>`).join('')}<option value="">Somewhere else…</option></select></label>
+        <label class="f wide" id="rqAddrBox" ${S.length?'hidden':''}>Address and postcode<input id="rqAddr" maxlength="300" placeholder="e.g. Unit 4, Dock Street, Hull HU1 2AB"></label></div>`}
+      <div class="checks" style="margin:10px 0">${SERVICES.map((v,ix)=>`<label class="ck"><input type="checkbox" data-rs="${ix}">${esc(v)}</label>`).join('')}</div>
+      <div class="fields"><label class="f wide">Details (optional)<textarea id="rqDet" rows="3" maxlength="2000" placeholder="e.g. front elevation only, the car park as well"></textarea></label>
+        <label class="f">When<select id="rqWhen">${TIMING.map(t=>`<option>${esc(t)}</option>`).join('')}</select></label></div>
+      <div class="vb-actions" style="margin-top:12px"><button class="btn" type="button" id="rqCancel">Cancel</button><button class="btn pri" type="button" id="rqSend" ${previewAcc?'disabled':''}>Send request</button></div>
+      ${previewAcc?'<p class="hint">Preview: the customer sends requests here.</p>':''}</section>`;
+  }
+  function bindAsk(x){
+    const c = $('rqCancel'); if(c) c.onclick = ()=>{ aAsk = null; renderA(); };
+    const sel = $('rqSite'); if(sel) sel.onchange = ()=>{ $('rqAddrBox').hidden = !!sel.value; };
+    const go = $('rqSend'); if(!go) return;
+    go.onclick = async ()=>{
+      const svc = [...root().querySelectorAll('[data-rs]:checked')].map(b=>SERVICES[+b.dataset.rs]);
+      if(!svc.length){ flash('Tick at least one service'); return; }
+      let site = null, where = null;
+      if(x){ if(!String(x.id).startsWith('k:')) site = x.id; else where = addr(x); }
+      else { site = sel && sel.value ? sel.value : null; if(!site){ where = ($('rqAddr').value||'').trim(); if(!where){ flash('Tell us the address'); return; } } }
+      go.disabled = true;
+      const {error} = await sb.rpc('customer_request_work', {acc:A.id, p_site:site, p_address:where, p_services:svc, p_details:$('rqDet').value, p_timing:$('rqWhen').value});
+      if(error){ go.disabled = false; flash(isNetErr(error) ? 'No connection. Nothing was sent – please try again.' : 'Not sent: ' + error.message); return; }
+      aAsk = null; flash('Thank you – we\'ll be in touch with a price'); openAccount(A.id, true);
+    };
+  }
+  function renderAVisits(box){
+    const V = A.visits||[], up = V.filter(v=>v.status==='booked' && v.date>=today()).sort((a,b)=>a.date.localeCompare(b.date)), past = V.filter(v=>!(v.status==='booked' && v.date>=today()));
+    box.innerHTML = `<div class="pt-grid"><section class="card"><h3 style="margin-top:0">Coming up</h3>${up.length ? up.map(vLine).join('') : '<p class="hint">No visits booked at the moment.</p>'}</section>
+      <section class="card"><h3 style="margin-top:0">Done</h3>${past.length ? past.map(vLine).join('') : '<p class="hint">No visits yet.</p>'}<p class="hint">The last two years.</p></section></div>
+      ${(A.portfolios||[]).length ? `<p class="hint">Portfolio properties have their own work history: Overview → Open.</p>` : ''}`;
+  }
+  function renderAQuotes(box){
+    const Q = A.quotes||[], PF = (A.portfolios||[]).filter(p=>p.to_accept);
+    box.innerHTML = `${PF.map(p=>`<section class="card pt-accept-cta"><div><h3 style="margin:0">${esc(p.name)}</h3><p class="hint" style="margin:4px 0 0">${p.to_accept} propert${p.to_accept===1?'y':'ies'} quoted, waiting for you</p></div><button class="btn pri" type="button" data-pfq="${p.id}">View and accept</button></section>`).join('')}
+      <section class="card">${Q.length ? `<div class="qlist">${Q.map(qLine).join('')}</div>` : '<p class="hint">No quotes yet.</p>'}<p class="hint">Each quote opens in a new tab, where you can accept it online.</p></section>`;
+    box.querySelectorAll('[data-pfq]').forEach(b=> b.onclick = ()=>{ tab = 'quote'; keepTab = true; open(b.dataset.pfq); });
+  }
+  function renderAInvoices(box){
+    const I = A.invoices||[], owe = I.filter(i=>left(i)>0);
+    box.innerHTML = `<section class="card">${owe.length ? `<p style="margin:0 0 10px"><b>${gbp(owe.reduce((t,i)=>t+left(i),0))}</b> to pay on ${owe.length} invoice${owe.length===1?'':'s'}.</p>` : ''}
+      ${I.length ? `<div class="qlist">${I.map(iLine).join('')}</div>` : '<p class="hint">No invoices yet.</p>'}
+      <p class="hint">${A.kind==='com' ? `Our invoices are due ${A.terms ? A.terms + ' days from the invoice date' : 'on completion'}.` : 'Invoices are due on completion.'} Each opens in a new tab, where you can pay online or see our bank details.</p></section>`;
+  }
+
   /* ---------- Account: business details, their team, password ---------- */
   let editAcc = false, team = null, newLogin = null;
   const BIZ = [['client','Company name'],['contact','Main contact'],['email','Email'],['phone','Phone'],['billing_address','Billing address'],['accounts_email','Accounts email (for invoices)'],['po_note','Purchase order / reference']];
-  const bizVal = k => ['client','contact','email'].includes(k) ? (P[k]||'') : ((P.details||{})[k]||'');
-  async function loadTeam(){ try{ const {data} = await sb.rpc('customer_team', {pid:P.id}); team = data || []; }catch(e){ team = []; } }
+  const bizVal = k => A ? (k==='client' ? (A.name||'') : (A[k]||'')) : ['client','contact','email'].includes(k) ? (P[k]||'') : ((P.details||{})[k]||'');
+  async function loadTeam(){ try{ const {data} = A ? await sb.rpc('customer_account_team', {acc:A.id}) : await sb.rpc('customer_team', {pid:P.id}); team = data || []; }catch(e){ team = []; } }
+  const onAccTab = () => A ? (aTab==='account' && !P) : tab==='account';
   async function renderAccount(box){
-    if(team===null){ box.innerHTML = '<section class="card"><p class="hint">Loading…</p></section>'; await loadTeam(); if(tab!=='account') return; }
-    const d = P.details || {};
+    if(team===null){ box.innerHTML = '<section class="card"><p class="hint">Loading…</p></section>'; await loadTeam(); if(!onAccTab()) return; }
+    const d = A ? {} : (P.details || {});
+    const prev = previewOf || previewAcc;
     const biz = editAcc ? `<div class="fields">${BIZ.map(([k,l])=> k==='billing_address' ? `<label class="f wide">${l}<textarea data-bz="${k}" rows="2" maxlength="400">${esc(bizVal(k))}</textarea></label>`
         : `<label class="f ${k==='client'?'wide':''}">${l}<input data-bz="${k}" value="${esc(bizVal(k))}" maxlength="200" ${/email/.test(k)?'type="email" autocapitalize="off"':''}${k==='phone'?' inputmode="tel"':''}></label>`).join('')}
-        ${previewOf ? '' : `<label class="f">Your name<input data-bz="my_name" value="${esc((ME&&ME.name)||'')}" maxlength="80"></label>`}</div>
-        <div class="vb-actions" style="margin-top:12px"><button class="btn" type="button" id="bzCancel">Cancel</button><button class="btn pri" type="button" id="bzSave" ${previewOf?'disabled':''}>Save changes</button></div>`
+        ${prev ? '' : `<label class="f">Your name<input data-bz="my_name" value="${esc((ME&&ME.name)||'')}" maxlength="80"></label>`}</div>
+        <div class="vb-actions" style="margin-top:12px"><button class="btn" type="button" id="bzCancel">Cancel</button><button class="btn pri" type="button" id="bzSave" ${prev?'disabled':''}>Save changes</button></div>`
       : `<dl class="enq-dl">${BIZ.map(([k,l])=>`<dt>${esc(l)}</dt><dd>${esc(bizVal(k))||'<span class="hint">–</span>'}</dd>`).join('')}</dl>
         ${d.updated_at?`<p class="hint" style="margin:6px 0 0">Last updated ${fmtD(d.updated_at)}${d.updated_by?' by '+esc(d.updated_by):''}</p>`:''}`;
     box.innerHTML = `<section class="card"><div class="svc-head"><h3 style="margin:0">Business &amp; contact details</h3>${editAcc?'':`<button class="btn sm" type="button" id="bzEdit">Edit details</button>`}</div>
         <p class="hint">Where we send quotes and invoices, and who we contact. Changes reach Purgō straight away.</p>${biz}</section>
       <section class="card"><h3 style="margin-top:0">Your team</h3>
-        <p class="hint">Everyone here can sign in and see this account. Add colleagues who need access; we email them their login.</p>
-        <div class="qlist">${(team||[]).map(t=>`<div class="qitem"><div class="m"><b>${esc(t.name||t.email)}${t.me?' <span class="hint">(you)</span>':''}</b><small>${esc(t.email||'')}${t.added_by?' · added by '+esc(t.added_by.replace(' (customer)','')):''}</small></div>${t.me||previewOf?'':`<button class="btn sm del" type="button" data-rmt="${t.id}">Remove</button>`}</div>`).join('') || '<p class="hint">Only you so far.</p>'}</div>
-        ${newLogin ? `<div class="note ${newLogin.password?'w':''}" style="margin-top:10px">${newLogin.emailed ? `We've emailed ${esc(newLogin.name)} their login.` : newLogin.password ? `Login made for ${esc(newLogin.name)}. Our email isn't working just now, so please pass this on to them privately: <b>${esc(location.origin)}</b> · ${esc(newLogin.email)} · temporary password <code>${esc(newLogin.password)}</code> (shown once).` : `${esc(newLogin.name)} already had a Purgō login and can now see this account.`}</div>` : ''}
+        <p class="hint">Everyone here can sign in and see this account. Add colleagues who need access; we email them an invitation to choose their own password.</p>
+        <div class="qlist">${(team||[]).map(t=>`<div class="qitem"><div class="m"><b>${esc(t.name||t.email)}${t.me?' <span class="hint">(you)</span>':''}</b><small>${esc(t.email||'')}${t.added_by?' · added by '+esc(t.added_by.replace(' (customer)','')):''}</small></div>${t.me||prev?'':`<button class="btn sm del" type="button" data-rmt="${t.id}">Remove</button>`}</div>`).join('') || '<p class="hint">Only you so far.</p>'}</div>
+        ${newLogin ? `<div class="note ${newLogin.link?'w':''}" style="margin-top:10px">${newLogin.emailed ? (newLogin.existing ? `${esc(newLogin.name)} already had a Purgō login, so they can now see this account too. We've emailed them to let them know.` : `We've emailed ${esc(newLogin.name)} an invitation. They'll choose their own password from the link in it.`) : newLogin.link ? `Login made for ${esc(newLogin.name)}, but our email isn't working just now. Please send them this link privately so they can choose their password (it works once, for 7 days): <code style="word-break:break-all">${esc(newLogin.link)}</code>` : `${esc(newLogin.name)} already had a Purgō login and can now see this account.`}</div>` : ''}
         <h4 class="pf-h4">Add a colleague</h4>
         <div class="fields"><label class="f">Name<input id="tmName" maxlength="80"></label><label class="f">Email<input id="tmEmail" type="email" autocapitalize="off" maxlength="200"></label></div>
-        <div class="vb-actions" style="margin-top:10px">${previewOf?'<span class="hint" style="margin:0">Preview: the customer adds colleagues here.</span>':''}<button class="btn pri" type="button" id="tmAdd" ${previewOf?'disabled':''}>Add colleague</button></div></section>
+        <div class="vb-actions" style="margin-top:10px">${prev?'<span class="hint" style="margin:0">Preview: the customer adds colleagues here.</span>':''}<button class="btn pri" type="button" id="tmAdd" ${prev?'disabled':''}>Add colleague</button></div></section>
       ${pwBox()}`;
     bindPw();
     const e = $('bzEdit'); if(e) e.onclick = ()=>{ editAcc = true; renderAccount(box); };
@@ -252,17 +435,18 @@ const PORTAL = (()=>{
       const p = {}; box.querySelectorAll('[data-bz]').forEach(x=>{ p[x.dataset.bz] = x.value; });
       if(!String(p.client||'').trim()){ flash('Please keep the company name'); return; }
       sv.disabled = true;
-      const {data, error} = await sb.rpc('customer_update_details', {pid:P.id, p});
+      if(A){ p.name = p.client; delete p.client; }
+      const {data, error} = A ? await sb.rpc('customer_update_account', {acc:A.id, p}) : await sb.rpc('customer_update_details', {pid:P.id, p});
       if(error){ sv.disabled = false; flash(isNetErr(error) ? 'No connection. Nothing was saved – please try again.' : 'Not saved: ' + error.message); return; }
       if(p.my_name && ME){ ME.name = p.my_name.trim() || ME.name; const w = $('who'); if(w) w.textContent = ME.name; }
       editAcc = false; team = null; flash(data && data.changed ? 'Saved – thank you' : 'Nothing changed');
-      keepTab = true; await open(P.id);
+      if(A) await openAccount(A.id, true); else { keepTab = true; await open(P.id); }
     };
     box.querySelectorAll('[data-rmt]').forEach(b=> b.onclick = async ()=>{
       const t = team.find(x=>x.id===b.dataset.rmt);
       if(!confirmInline('rmt'+b.dataset.rmt, `Press Remove again to stop ${t ? (t.name||t.email) : 'them'} signing in to this account`)) return;
       b.disabled = true;
-      const {data, error} = await sb.functions.invoke('customer-accounts', {body:{action:'removeColleague', portfolioId:P.id, userId:b.dataset.rmt}});
+      const {data, error} = await sb.functions.invoke('customer-accounts', {body:Object.assign(A ? {accountId:A.id} : {portfolioId:P.id}, {action:'removeColleague', userId:b.dataset.rmt})});
       if(error || (data && data.error)){ b.disabled = false; flash('Not removed: ' + ((data && data.error) || error.message)); return; }
       team = null; newLogin = null; flash('Removed'); renderAccount(box);
     });
@@ -270,10 +454,10 @@ const PORTAL = (()=>{
       const name = $('tmName').value.trim(), email = $('tmEmail').value.trim();
       if(!name){ flash("Add your colleague's name"); return; } if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ flash('Enter a valid email address'); return; }
       add.disabled = true;
-      const {data, error} = await sb.functions.invoke('customer-accounts', {body:{action:'invite', portfolioId:P.id, name, email}});
+      const {data, error} = await sb.functions.invoke('customer-accounts', {body:Object.assign(A ? {accountId:A.id} : {portfolioId:P.id}, {action:'invite', name, email})});
       let msg = data && data.error; if(error && !msg){ try{ msg = (await error.context.json()).error; }catch(x){ msg = error.message; } }
       if(msg){ add.disabled = false; flash('Not added: ' + msg); return; }
-      newLogin = {name, email, emailed:data.emailed, password:data.password}; team = null; renderAccount(box);
+      newLogin = {name, email, emailed:data.emailed, link:data.link, existing:data.existing}; team = null; renderAccount(box);
     };
   }
 
@@ -401,7 +585,7 @@ const PORTAL = (()=>{
   }
 
   function pwBox(){
-    if(previewOf) return '';
+    if(previewOf || previewAcc) return '';
     return `<section class="card pf-noprint pt-pw"><details><summary>Change my password</summary>
       <form id="ptPwForm" style="margin-top:10px"><div class="fields"><label class="f">New password<input type="password" id="ptPw1" minlength="8" autocomplete="new-password" required></label><label class="f">Type it again<input type="password" id="ptPw2" minlength="8" autocomplete="new-password" required></label></div>
       <div style="margin-top:10px"><button class="btn pri" type="submit">Save password</button></div></form></details></section>`;
@@ -420,7 +604,9 @@ const PORTAL = (()=>{
   }
 
   const open_ = id => open(id);
-  function preview(id){ previewOf = id; P = null; tab = 'overview'; siteId = null; team = null; editAcc = false; newLogin = null; show('portal'); }
-  return {onShow, preview, reset:()=>{ team = null; newLogin = null; editAcc = false; list = null; P = null; previewOf = null; siteId = null; tab = 'overview'; filter = null; q = ''; }, isPreview:()=>!!previewOf};
+  function preview(id){ previewOf = id; previewAcc = null; A = null; P = null; tab = 'overview'; siteId = null; team = null; editAcc = false; newLogin = null; show('portal'); }
+  function previewAccount(id){ previewAcc = id; previewOf = null; A = null; P = null; aTab = 'overview'; aSite = null; aAsk = null; tab = 'overview'; siteId = null; team = null; editAcc = false; newLogin = null; show('portal'); }
+  return {onShow, preview, previewAccount, reset:()=>{ team = null; newLogin = null; editAcc = false; list = null; P = null; previewOf = null; siteId = null; tab = 'overview'; filter = null; q = '';
+    accList = null; A = null; aTab = 'overview'; aSite = null; previewAcc = null; aAsk = null; }, isPreview:()=>!!(previewOf || previewAcc)};
 })();
 if(typeof ME!=='undefined' && ME && !document.getElementById('view-portal').hidden) PORTAL.onShow();

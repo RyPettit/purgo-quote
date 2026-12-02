@@ -1103,7 +1103,6 @@ const PORTFOLIO = (()=>{
     if(data && data.error) throw new Error(data.error);
     return data;
   }
-  let custCache = null, lastLogin = null;
   /* ---------- online acceptance (supabase/portfolio-accept.sql) ---------- */
   const acceptedN = () => { const q = cur.customer_quote; return q && Array.isArray(q.items) ? q.items.filter(i=>sites[i.id] && sites[i.id].accepted_at).length : 0; };
   async function loadAcceptances(){
@@ -1194,7 +1193,6 @@ const PORTFOLIO = (()=>{
     dlg.addEventListener('cancel', e=>{ e.preventDefault(); fin(); });
     dlg.showModal();
   }
-  function loginText(l){ return `Your Purgō customer login\n\nWebsite: ${location.origin}\nEmail: ${l.email}\nPassword: ${l.password}\n\nSign in to see progress, photos and reports for ${cur.client||cur.name}. You can change your password after signing in.`; }
   function savePortfolioFiles(){ queue('pf:'+cur.id, async ()=>{ const {error} = await sb.from('portfolios').update({files:cur.files}).eq('id', cur.id); if(error) throw error; }, 0); }
   function renderCustomer(box){
     cur.files = Array.isArray(cur.files) ? cur.files : [];
@@ -1222,12 +1220,8 @@ const PORTFOLIO = (()=>{
         ${cur.account_id ? `<div class="pf-tools" style="margin-top:10px"><span style="flex:1"></span><button class="btn" type="button" id="pfOpenAcc">Open the account</button></div>` : ''}
       </section>
       <section class="card"><h2>Customer logins</h2>
-        ${ROLE==='admin' ? `
-        <div id="pfCustList"><p class="hint">Loading…</p></div>
-        <h3>Add a login</h3>
-        <div class="fields"><label class="f">Name<input id="pfCuName" placeholder="e.g. Sarah Jones"></label><label class="f">Email<input id="pfCuEmail" type="email" placeholder="sarah@pureblock.co.uk"></label></div>
-        <div class="pf-tools" style="margin-top:10px"><span class="hint" style="flex:1;margin:0">Makes a login with a temporary password for you to send them. Someone who already has a customer login is just given access to this portfolio too.</span><button class="btn pri" type="button" id="pfCuAdd">Create login</button></div>
-        <div id="pfCuNew"></div>` : `<p class="note w">Only an admin can add or remove customer logins.</p>`}
+        <p class="hint">Logins belong to the customer's account, so the people you invite see everything on it: this portfolio, plus any other sites, visits, quotes and invoices. Invite people, send password links and remove logins on the account page, in its <b>Customer portal</b> tab.</p>
+        ${cur.account_id ? `<div class="pf-tools" style="margin-top:10px"><span style="flex:1"></span><button class="btn pri" type="button" id="pfToPortal">Manage logins on the account</button></div>` : '<p class="note w">Link this portfolio to an account first (account page → Portfolios → Add portfolio → link an existing portfolio).</p>'}
       </section>
       <section class="card"><h2>Quote shown to the customer</h2>
         <p class="hint">${q ? `Shared on ${fmtD(q.publishedAt)}${q.publishedBy?' by '+esc(q.publishedBy):''}. The customer sees that version until you share it again – later price changes don't reach them on their own.` : 'Not shared. When you share it, the customer sees the quote as it stands now (without the survey images).'}</p>
@@ -1285,45 +1279,7 @@ const PORTFOLIO = (()=>{
       const f = cur.files[+b.dataset.prm]; if(!f || !confirmInline('pfPrm'+f.path, 'Press again to remove this document.')) return;
       cur.files.splice(+b.dataset.prm, 1); savePortfolioFiles(); sb.storage.from(BUCKET).remove([f.path]).catch(()=>{}); render(); flash('Document removed');
     });
-    if(ROLE!=='admin') return;
-    if(lastLogin && lastLogin.pid===cur.id) showNewLogin(lastLogin);
-    loadCustomers();
-    $('pfCuAdd').onclick = async ()=>{
-      const name = $('pfCuName').value.trim(), email = $('pfCuEmail').value.trim();
-      if(!email){ flash('Enter their email address'); return; }
-      const b = $('pfCuAdd'); b.disabled = true; b.textContent = 'Creating…';
-      try{
-        const r = await fn({action:'create', portfolioId:cur.id, email, name});
-        if(r.password){ lastLogin = {pid:cur.id, email:email.toLowerCase(), password:r.password, name}; showNewLogin(lastLogin); flash('Login created'); }
-        else { lastLogin = null; $('pfCuNew').innerHTML = `<p class="note g">${esc(email)} already had a customer login. They can now see this portfolio too with their existing password.</p>`; flash('Access added'); }
-        $('pfCuName').value = ''; $('pfCuEmail').value = ''; loadCustomers();
-      }catch(e){ flash(e.message); $('pfCuNew').innerHTML = `<p class="note b">${esc(e.message)}</p>`; }
-      b.disabled = false; b.textContent = 'Create login';
-    };
-  }
-  function showNewLogin(l){
-    const el = $('pfCuNew'); if(!el) return;
-    el.innerHTML = `<div class="pf-login"><b>Send these details to ${esc(l.name||l.email)}</b><pre>${esc(loginText(l))}</pre><p class="hint" style="margin:6px 0 0">The password is only shown now. If it gets lost, press <b>New password</b> next to their name.</p>
-      <div class="pf-tools" style="margin-top:8px"><span style="flex:1"></span>${l.email?`<a class="btn" href="mailto:${esc(l.email)}?subject=${encodeURIComponent('Your Purgō customer login')}&body=${encodeURIComponent(loginText(l))}">Open in email</a>`:''}<button class="btn pri" type="button" id="pfCuCopy">Copy</button></div></div>`;
-    $('pfCuCopy').onclick = async ()=>{ try{ await navigator.clipboard.writeText(loginText(l)); flash('Copied'); }catch(e){ flash('Copy was blocked by the browser'); } };
-  }
-  async function loadCustomers(){
-    const el = $('pfCustList'); if(!el) return;
-    try{
-      const r = await fn({action:'list', portfolioId:cur.id}); custCache = r.customers || [];
-      if(!$('pfCustList')) return;
-      $('pfCustList').innerHTML = custCache.length ? `<div class="qlist">${custCache.map(c=>`<div class="qitem"><div class="m"><b>${esc(c.name||c.email)}</b><small>${esc(c.email)}${c.active?'':' · switched off'}</small><small>${c.lastSignIn?'Last signed in '+fmtD(c.lastSignIn):'Not signed in yet'} · added ${fmtD(c.added)}${c.addedBy?' by '+esc(c.addedBy):''}</small></div><span></span><div class="qacts"><button class="btn sm" type="button" data-cureset="${c.userId}">New password</button><button class="btn sm del" type="button" data-curm="${c.userId}">Remove</button></div></div>`).join('')}</div>` : '<p class="hint">No customer logins yet.</p>';
-      $('pfCustList').querySelectorAll('[data-cureset]').forEach(b=> b.onclick = async ()=>{
-        const c = custCache.find(x=>x.userId===b.dataset.cureset);
-        if(!confirmInline('cur'+c.userId, `Press New password again to replace ${c.name||c.email}'s password.`)) return;
-        try{ const r = await fn({action:'reset', userId:c.userId}); lastLogin = {pid:cur.id, email:c.email, password:r.password, name:c.name}; showNewLogin(lastLogin); flash('New password made'); }catch(e){ flash(e.message); }
-      });
-      $('pfCustList').querySelectorAll('[data-curm]').forEach(b=> b.onclick = async ()=>{
-        const c = custCache.find(x=>x.userId===b.dataset.curm);
-        if(!confirmInline('curm'+c.userId, `Press Remove again to stop ${c.name||c.email} seeing this portfolio.`)) return;
-        try{ const r = await fn({action:'remove', portfolioId:cur.id, userId:c.userId}); flash(r.switchedOff ? 'Removed – their login is switched off' : 'Removed from this portfolio'); loadCustomers(); }catch(e){ flash(e.message); }
-      });
-    }catch(e){ if($('pfCustList')) $('pfCustList').innerHTML = `<p class="note b">Could not load customer logins: ${esc(e.message)}</p>`; }
+    const tp = $('pfToPortal'); if(tp) tp.onclick = ()=>{ try{ sessionStorage.setItem('acTab', JSON.stringify({id:cur.account_id, tab:'portal'})); }catch(e){} if(typeof ACCOUNTS!=='undefined') ACCOUNTS.open(cur.account_id); };
   }
 
   /* ---------- settings & import ---------- */
