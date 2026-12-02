@@ -32,6 +32,10 @@ const PORTAL = () => DEV() ? "https://dev.purgo-quote.pages.dev" : "https://port
 const invLabel = (n: number) => `${DEV() ? "DEV-" : ""}INV-${n}`;
 const r2 = (n: number) => Math.round((+n || 0) * 100) / 100;
 const gbp = (n: number) => "£" + r2(n).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// residential invoices are due on completion (due date = invoice date); commercial ones on their net days
+const onCompletion = (inv: any) => !!inv.due_date && !!inv.issue_date && inv.due_date <= inv.issue_date;
+const dueWords = (inv: any) => onCompletion(inv) ? "on completion" : fmtD(inv.due_date);
+const dueBy = (inv: any) => onCompletion(inv) ? "due on completion" : `due by ${fmtD(inv.due_date)}`;
 const fmtD = (d: string | null) => d ? new Date(d + (d.length === 10 ? "T12:00:00Z" : "")).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
 const sageConfigured = () => !!(env("SAGE_CLIENT_ID") && env("SAGE_CLIENT_SECRET"));
 const stripeConfigured = () => !!env("STRIPE_SECRET_KEY");
@@ -299,7 +303,7 @@ export function invoiceTable(L: Loaded) {
   const due = r2(inv.total - inv.paid);
   let h = `<table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-family:'Plus Jakarta Sans',Arial,sans-serif;color:#132f47;font-size:14px">
     <tr><td style="padding:0 0 12px" colspan="2"><div style="font-size:20px;font-weight:800">Invoice ${escHtml(invLabel(inv.invoice_no))}</div>
-      <div style="color:#53708a">Date ${escHtml(fmtD(inv.issue_date))} · Due ${escHtml(fmtD(inv.due_date))}</div>
+      <div style="color:#53708a">Date ${escHtml(fmtD(inv.issue_date))} · Due ${escHtml(dueWords(inv))}</div>
       <div style="margin-top:8px"><b>${escHtml(inv.bill_name || "")}</b>${inv.bill_address ? `<br>${escHtml(inv.bill_address)}` : ""}</div></td></tr>
     <tr><th style="${td}text-align:left;background:#eef5f9">Description</th><th style="${td}${num}background:#eef5f9">Amount</th></tr>`;
   for (const l of lines) h += `<tr><td style="${td}">${+l.qty !== 1 ? `${+l.qty} × ` : ""}${escHtml(l.description)}${+l.qty !== 1 ? ` <span style="color:#53708a">(${gbp(l.unit_price)} each)</span>` : ""}</td><td style="${td}${num}">${gbp(l.amount)}</td></tr>`;
@@ -319,7 +323,7 @@ export function invoiceTable(L: Loaded) {
 function invoiceText(L: Loaded) {
   const { inv, lines, s } = L;
   const ref = invLabel(inv.invoice_no);
-  let t = `Invoice ${ref}\nDate ${fmtD(inv.issue_date)} · Due ${fmtD(inv.due_date)}\n\n`;
+  let t = `Invoice ${ref}\nDate ${fmtD(inv.issue_date)} · Due ${dueWords(inv)}\n\n`;
   for (const l of lines) t += `${+l.qty !== 1 ? `${+l.qty} × ` : ""}${l.description}: ${gbp(l.amount)}\n`;
   t += `\nTotal: ${gbp(inv.total)}${+inv.vat > 0 ? ` (inc VAT ${gbp(inv.vat)})` : ""}\n`;
   if (+inv.paid > 0) t += `Paid: ${gbp(inv.paid)} · Left to pay: ${gbp(Math.max(0, inv.total - inv.paid))}\n`;
@@ -342,7 +346,7 @@ function emailHtml(L: Loaded, message: string, link: string) {
 const firstNameOf = (s: string) => { const n = String(s || "").trim(); if (!n || /\b(ltd|limited|plc|llp|management|properties|lettings|services|group|council|school|church)\b/i.test(n)) return ""; return n.split(/\s+/)[0]; };
 export function defaultMessage(L: Loaded, sender = "Purgō") {
   const n = firstNameOf(L.inv.bill_name), due = r2(L.inv.total - L.inv.paid);
-  return `${n ? `Hi ${n},` : "Hello,"}\n\nThank you for choosing Purgō. Your invoice ${invLabel(L.inv.invoice_no)} for ${gbp(L.inv.total)} is below${due > 0 ? `, due by ${fmtD(L.inv.due_date)}` : ""}.\n\n${due > 0 ? (stripeConfigured() ? "You can pay online by card using the button, or by bank transfer using the details below." : "You can pay by bank transfer using the details below.") + "\n\n" : ""}If you have any questions, give us a call on 07930 877034.\n\nKind regards,\n${sender}`;
+  return `${n ? `Hi ${n},` : "Hello,"}\n\nThank you for choosing Purgō. Your invoice ${invLabel(L.inv.invoice_no)} for ${gbp(L.inv.total)} is below${due > 0 ? `, ${dueBy(L.inv)}` : ""}.\n\n${due > 0 ? (stripeConfigured() ? "You can pay online by card using the button, or by bank transfer using the details below." : "You can pay by bank transfer using the details below.") + "\n\n" : ""}If you have any questions, give us a call on 07930 877034.\n\nKind regards,\n${sender}`;
 }
 
 // the invoice email's wording: the editable template in Admin → Reminders (invoice_email), else the built-in text
@@ -354,7 +358,7 @@ async function invoiceWording(db: Db, L: Loaded, sender?: string) {
     const due = r2(L.inv.total - L.inv.paid), biz = await getBusiness(db);
     const { data: a } = await db.from("accounts").select("name,kind").eq("id", L.inv.account_id).maybeSingle();
     const vars = { ...businessVars(biz), first_name: firstName(a?.name || L.inv.bill_name, a?.kind, L.inv.bill_name), customer_name: L.inv.bill_name || a?.name || "",
-      invoice_no: ref, total: gbp(L.inv.total), amount_due: gbp(due), due_date: fmtD(L.inv.due_date), due_text: due > 0 && L.inv.due_date ? `, due by ${fmtD(L.inv.due_date)}` : "",
+      invoice_no: ref, total: gbp(L.inv.total), amount_due: gbp(due), due_date: fmtD(L.inv.due_date), due_text: due > 0 && L.inv.due_date ? `, ${dueBy(L.inv)}` : "",
       how_to_pay: due > 0 ? (stripeConfigured() ? "You can pay online by card using the button, or by bank transfer using the details below." : "You can pay by bank transfer using the details below.") : "" };
     return { subject: fill(t.subject || fallback.subject, vars), message: fill(t.body, vars) };
   } catch { return fallback; }

@@ -15,6 +15,8 @@ const INVOICES = (()=>{
   const fmtD = v => { if(!v) return ''; const d = new Date(String(v).length===10 ? v+'T12:00:00' : v); return isNaN(d) ? '' : d.toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric'}); };
   const r2 = n => Math.round((+n||0)*100)/100;
   const left = i => Math.max(0, r2(i.total - i.paid));
+  // residential invoices are due on completion (due date = invoice date); commercial ones on their net days
+  const dueTxt = i => i.due_date && i.issue_date && i.due_date <= i.issue_date ? 'due on completion' : `due ${fmtD(i.due_date)}`;
   const overdue = i => (i.status==='sent'||i.status==='part_paid') && i.due_date && i.due_date < today();
   const pill = i => overdue(i) ? `<span class="pill inv-st overdue">Overdue</span>` : `<span class="pill inv-st ${i.status}">${ST[i.status]||i.status}</span>`;
   let settings = null;
@@ -74,7 +76,7 @@ const INVOICES = (()=>{
       <div class="qlist" style="margin-top:8px">${I.invoices.map(i=>rowHTML(i)).join('') || `<p class="hint">No invoices yet. Mark visits as done on the Jobs tab and they appear above to invoice, or make one here.</p>`}</div></section>`;
   }
   function rowHTML(i, withName){
-    return `<div class="qitem"><div class="m"><b>${invNo(i.invoice_no)}${withName ? ` · ${esc(i.bill_name||'')}` : ''}</b><small>${fmtD(i.issue_date)}${i.status!=='draft' ? ` · due ${fmtD(i.due_date)}` : ''}${i.sent_at ? ' · emailed '+fmtD(i.sent_at) : ''}${i.viewed_at ? ' · opened' : ''}</small>${sageNote(i)}</div>
+    return `<div class="qitem"><div class="m"><b>${invNo(i.invoice_no)}${withName ? ` · ${esc(i.bill_name||'')}` : ''}</b><small>${fmtD(i.issue_date)}${i.status!=='draft' ? ` · ${dueTxt(i)}` : ''}${i.sent_at ? ' · emailed '+fmtD(i.sent_at) : ''}${i.viewed_at ? ' · opened' : ''}</small>${sageNote(i)}</div>
       ${pill(i)}<div class="v">${gbp(+i.total||0)}${+i.paid>0 && i.status!=='paid' ? `<small style="display:block;color:var(--muted);font-size:.72rem">${gbp(left(i))} left</small>` : ''}</div>
       <div class="qacts"><button class="btn sm" type="button" data-ivopen="${i.id}">Open</button></div></div>`;
   }
@@ -148,7 +150,7 @@ const INVOICES = (()=>{
       const i = D.inv, draft = i.status==='draft', voided = i.status==='void', due = left(i);
       const total = draft ? r2(lines.reduce((t,l)=>t+(+l.qty||0)*(+l.unit_price||0),0)) : +i.total;
       dlg.innerHTML = `<div class="svc-head"><h2>Invoice ${invNo(i.invoice_no)}</h2>${pill(i)}</div>
-        <p class="hint">${esc(i.bill_name||'')}${i.bill_address?' · '+esc(i.bill_address):''}${i.status!=='draft' ? ` · issued ${fmtD(i.issue_date)} · due ${fmtD(i.due_date)}` : ''}</p>
+        <p class="hint">${esc(i.bill_name||'')}${i.bill_address?' · '+esc(i.bill_address):''}${i.status!=='draft' ? ` · issued ${fmtD(i.issue_date)} · ${dueTxt(i)}` : ''}</p>
         ${draft ? `<div class="inv-lines"><table><thead><tr><th>Description</th><th>Qty</th><th>Price each${s.vat_registered?' (inc VAT)':''}</th>${s.vat_registered?'<th></th>':''}<th class="a">Amount</th><th></th></tr></thead>
             <tbody>${lines.map(lineRow).join('')}</tbody></table>
             <button class="btn sm" type="button" id="ivAddL">+ Add line</button></div>
@@ -341,7 +343,7 @@ const INVOICES = (()=>{
     const ago = S.lastSync ? fmtDay(S.lastSync) + ' ' + new Date(S.lastSync).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}) : 'not yet';
     c.innerHTML = `<h2>Invoicing</h2>
       <div class="fields" style="margin-top:10px">
-        <label class="f">Days to pay<input id="isTerms" type="number" min="0" max="120" value="${s.terms_days}"></label>
+        <label class="f">Commercial: days to pay<input id="isTerms" type="number" min="0" max="120" value="${s.terms_days}"><small class="hint">Default net days for commercial customers (change it per customer on their account). Residential invoices are due on completion.</small></label>
         <label class="f wide">When a visit is marked done<select id="isAuto">${[['off','Nothing: invoice it from the account'],['draft','Make a draft invoice'],['send','Make the invoice and email it']].map(([k,v])=>`<option value="${k}" ${s.auto_invoice===k?'selected':''}>${v}</option>`).join('')}</select></label>
         <label class="ck"><input type="checkbox" id="isVat" ${s.vat_registered?'checked':''}> VAT registered</label>
         <label class="f">VAT %<input id="isVatR" type="number" step="0.1" min="0" value="${s.vat_rate}" ${s.vat_registered?'':'disabled'}></label>

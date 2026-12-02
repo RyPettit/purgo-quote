@@ -283,6 +283,10 @@ const ACCOUNTS = (()=>{
           <label class="f wide">Tags<input data-af="tags" value="${esc((a.tags||[]).join(', '))}" placeholder="e.g. window round, monthly, VIP"></label>
           <label class="f">Reminders by<select data-af="remind_by">${Object.entries(REMIND).map(([k,v])=>`<option value="${k}" ${remindOf(a)===k?'selected':''}>${v}</option>`).join('')}</select></label>
           <label class="f wide">Notes<textarea data-af="notes" rows="3" placeholder="Gate code, parking, preferences…">${esc(a.notes||'')}</textarea></label>
+          <h3 class="wide" style="margin:8px 0 0">Finance</h3>
+          <div class="f wide ac-fin"><span>Payment terms</span>
+            <p class="hint" data-fin="res" style="margin:2px 0" ${a.kind==='com'?'hidden':''}><b>Payment due on completion</b> – residential invoices are due when the work is done.</p>
+            <span class="inrow" data-fin="com" ${a.kind==='com'?'':'hidden'}><input data-af="payment_terms_days" type="number" min="0" max="120" inputmode="numeric" placeholder="14" value="${a.payment_terms_days ?? ''}" style="max-width:110px"><span class="hint" style="margin:0">days net from the invoice date (blank = 14)</span></span></div>
         </div>
         <div class="vb-actions" style="margin-top:12px"><span class="hint" id="acSaved"></span><button class="btn pri" type="button" id="acSave" disabled>Save changes</button></div>
         ${admin ? `<details class="ac-admin"><summary>Merge or delete</summary>
@@ -434,6 +438,8 @@ const ACCOUNTS = (()=>{
     if(form){
       const mark = ()=>{ $('acSave').disabled = false; $('acSaved').textContent = 'Unsaved changes'; };
       form.querySelectorAll('[data-af]').forEach(el=> el.addEventListener(el.type==='checkbox' || el.tagName==='SELECT' ? 'change' : 'input', mark));
+      const kindSel = form.querySelector('[data-af="kind"]');   // payment terms: residential on completion, commercial net days
+      if(kindSel) kindSel.addEventListener('change', ()=> form.querySelectorAll('[data-fin]').forEach(x=> x.hidden = x.dataset.fin !== (kindSel.value==='com' ? 'com' : 'res')));
       $('acSave').onclick = async ()=>{
         const upd = {};
         form.querySelectorAll('[data-af]').forEach(el=>{ const k = el.dataset.af; let v = el.value.trim();
@@ -441,6 +447,7 @@ const ACCOUNTS = (()=>{
           else if(k==='tags') v = v.split(',').map(x=>x.trim()).filter(Boolean);
           else if(k==='email') v = v.toLowerCase() || null;
           else if(k==='billing_postcode') v = fmtPc(v) || null;
+          else if(k==='payment_terms_days') v = v==='' ? null : Math.max(0, Math.min(120, parseInt(v)||0));
           else if(k!=='name' && k!=='kind' && k!=='status' && k!=='remind_by') v = v || null;
           upd[k] = v; });
         if(upd.remind_by) upd.no_reminders = upd.remind_by === 'none';
