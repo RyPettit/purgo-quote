@@ -323,7 +323,7 @@ const ACCOUNTS = (()=>{
     const pfs = detail.portfolios;
     return `<section class="card">
       <div class="svc-head"><h2>Portfolios</h2>${pfForm ? '' : `<button class="btn sm" type="button" id="acAddPf">+ Add portfolio</button>`}</div>
-      <p class="hint" style="margin-top:6px">One quote covering many properties for this customer, e.g. a block manager's buildings.</p>
+      <p class="hint" style="margin-top:6px">A directory of the properties this customer manages, all in one place, e.g. a block manager's buildings.</p>
       <div class="qlist">${pfs.map(p=>`<div class="qitem"><div class="m"><b>${esc(p.name)}</b><small>${(p.portfolio_sites&&p.portfolio_sites[0]&&p.portfolio_sites[0].count)||0} properties · updated ${fmtD(p.updated_at)}</small></div><span class="hint" style="margin:0;font-size:.8rem">${p.shared ? 'Quote shared ' + fmtD(p.shared) : 'Quote not shared'}</span><div class="qacts"><button class="btn sm" type="button" data-pfopen="${p.id}">Open</button></div></div>`).join('')}
       ${!pfs.length && !pfForm ? '<p class="hint">No portfolios yet.</p>' : ''}</div>
       ${pfForm ? `<div class="fields ac-cform" style="padding-top:10px">
