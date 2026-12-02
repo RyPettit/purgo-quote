@@ -85,7 +85,7 @@ const PORTAL = (()=>{
     const tabs = [['overview','Overview'],['sites','Properties'],['history','Work history'],...(P.quote?[['quote','Quote']]:[]),...(A?[]:[['account','Account']])];
     if(A && tab==='account') tab = 'overview';
     root().innerHTML = `
-      ${previewOf ? `<div class="pt-preview pf-noprint"><b>Preview</b> – this is exactly what the customer sees. <button class="btn sm" type="button" id="ptBackStaff">← Back to the portfolio</button></div>` : ''}
+      ${previewOf ? `<div class="pt-preview pf-noprint"><b>Preview</b> – this is exactly what the customer sees. <button class="btn sm" type="button" id="ptBackStaff">← Back to the portfolio</button></div>` : previewAcc ? `<div class="pt-preview pf-noprint"><b>Preview</b> – this is exactly what the customer sees.</div>` : ''}
       <div class="viewbar pf-noprint"><div>${A ? `<p class="hint" style="margin:0"><a href="#" id="ptToAcc">← ${esc(A.name)}</a></p>` : !previewOf && list && list.length>1 ? `<p class="hint" style="margin:0"><a href="#" id="ptAll">← All</a></p>` : ''}<h2 class="vtitle">${esc(P.name)}</h2><p class="sub">${esc(P.client||'')} · ${S.length} properties</p></div>
         <div class="vb-actions"><div class="seg" id="ptTabs">${tabs.map(([k,l])=>`<button type="button" data-t="${k}" class="${tab===k?'on':''}">${l}</button>`).join('')}</div></div></div>
       <div id="ptBody"></div>`;
