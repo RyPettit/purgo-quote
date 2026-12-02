@@ -29,14 +29,18 @@ const REMINDERS = (()=>{
   VARS.payment_received_sms = VARS.payment_received.filter(([v])=>v!=='sign_off');
   VARS.invoice_sms = [['pay_link','Link to view and pay the invoice'],['invoice_no','Invoice number'],['total','Invoice total'],['amount_due','Left to pay'], ...COMMON.filter(([v])=>v!=='sign_off')];
   VARS.invoice_email = [['invoice_no','Invoice number'],['total','Invoice total'],['due_text','", due by 8 December" (blank once paid)'],['due_date','Due date'],['how_to_pay','How to pay (card / bank)'], ...COMMON];
+  VARS.portal_welcome = [['company','The customer\'s company (portfolio client)'],['invited_by','Who invited them (you, or their colleague)'],['login_text','How to sign in: the set-password link for a new login, or "use your existing login"'],['email','Their login email'], ...COMMON];
+  VARS.portal_password = [['company','The customer\'s company'],['email','Their login email'], ...COMMON];
   const ORDER = ['booking_confirmation','booking_confirmation_sms','welcome','welcome_sms','visit_reminder','visit_reminder_sms','skipped_visit','skipped_visit_sms',
-    'invoice_email','invoice_sms','payment_received','payment_received_sms','payment_reminder_1','payment_reminder_1_sms','payment_reminder_final','payment_reminder_final_sms'];
+    'invoice_email','invoice_sms','payment_received','payment_received_sms','payment_reminder_1','payment_reminder_1_sms','payment_reminder_final','payment_reminder_final_sms','portal_welcome','portal_password'];
   const HINT = {
     booking_confirmation: 'Goes within 10 minutes of work being booked (8am to 8pm): one-off jobs, and the first visit of a regular job. Later visits on a round aren\'t confirmed, and work booked for tomorrow gets the day-before reminder instead. A one-off moved to a new date is confirmed again.',
     welcome: 'Sent instead of the booking confirmation for a new customer\'s first booking. Untick it to send them the normal booking confirmation.',
     skipped_visit: 'Goes when a visit is skipped on the Today page, except when the reason is "Customer cancelled". The crew\'s extra notes are never sent: the reason is put in plain words.',
     invoice_email: 'The wording of invoice emails, automatic and sent by hand (you can still change it before sending one by hand). The invoice, Pay now button and bank details are added underneath. Whether invoices go automatically is set in Admin → Invoicing.',
     invoice_sms: 'When an invoice is emailed, customers set to get texts also get the link by text.',
+    portal_welcome: 'Goes as soon as someone is given a customer portal login, by you (portfolio → Customer access → Invite) or by a colleague of theirs in their login. A "Set my password" button is added underneath (or "Open the portal" if they already had a login).',
+    portal_password: 'Goes when you press "Email password link" next to a customer login. A "Set a new password" button is added underneath; the link works once, for 7 days.',
     payment_received: 'A thank-you when a payment is recorded: card payments straight away, bank transfers once they\'re matched in Sage, and payments you add by hand.',
   };
   // texts: 160 plain characters is one text; longer ones are charged as 153-character parts
@@ -46,7 +50,7 @@ const REMINDERS = (()=>{
     visit_list:'• Window cleaning at 12 Example Road, around 10:30\n• Gutter clean at 12 Example Road, around 11:00',
     invoice_no:'INV-1000', amount_due:'£45.00', total:'£45.00', work_date:'24 November 2026', due_date:'8 December 2026',
     how_to_pay:'You can pay by card using the button below, or by bank transfer using the details below.',
-    amount_paid:'£45.00', balance_line:'That invoice is now paid in full.', due_text:', due by 8 December 2026', reason:'we couldn\'t get access to the property', next_step:'Your next window cleaning is booked for Friday 25 December.', link:'portal.purgo-clean.com/f?t=a1b2c3d4', last_date:'14 November 2025', pay_link:'portal.purgo-clean.com/i?t=a1b2c3d4-e5f6-7a8b-9c0d-e1f2a3b4c5d6'};
+    amount_paid:'£45.00', balance_line:'That invoice is now paid in full.', due_text:', due by 8 December 2026', reason:'we couldn\'t get access to the property', next_step:'Your next window cleaning is booked for Friday 25 December.', link:'portal.purgo-clean.com/f?t=a1b2c3d4', last_date:'14 November 2025', pay_link:'portal.purgo-clean.com/i?t=a1b2c3d4-e5f6-7a8b-9c0d-e1f2a3b4c5d6', company:'Pure Block Management Ltd', invited_by:'Ryan', email:'sarah@example.com', login_text:'To get started, choose your own password using the button below. Your login email is sarah@example.com. The link works for 7 days; after that, use "Forgotten your password?" on the sign-in page.'};
   const fill = (t, v) => String(t||'').replace(/\{([a-z_]+)\}/g, (_, k)=> v[k] ?? '').replace(/\n{3,}/g, '\n\n').trim();
   const HOURS = Array.from({length:9}, (_, i)=>i+12);   // 12:00 to 20:00
   let biz = null, tpls = [], inv = null, sms = {configured:false};

@@ -1194,7 +1194,6 @@ const PORTFOLIO = (()=>{
     dlg.addEventListener('cancel', e=>{ e.preventDefault(); fin(); });
     dlg.showModal();
   }
-  function loginText(l){ return `Your Purgō customer login\n\nWebsite: ${location.origin}\nEmail: ${l.email}\nPassword: ${l.password}\n\nSign in to see progress, photos and reports for ${cur.client||cur.name}. You can change your password after signing in.`; }
   function savePortfolioFiles(){ queue('pf:'+cur.id, async ()=>{ const {error} = await sb.from('portfolios').update({files:cur.files}).eq('id', cur.id); if(error) throw error; }, 0); }
   function renderCustomer(box){
     cur.files = Array.isArray(cur.files) ? cur.files : [];
@@ -1224,9 +1223,9 @@ const PORTFOLIO = (()=>{
       <section class="card"><h2>Customer logins</h2>
         ${ROLE==='admin' ? `
         <div id="pfCustList"><p class="hint">Loading…</p></div>
-        <h3>Add a login</h3>
+        <h3>Invite someone</h3>
         <div class="fields"><label class="f">Name<input id="pfCuName" placeholder="e.g. Sarah Jones"></label><label class="f">Email<input id="pfCuEmail" type="email" placeholder="sarah@pureblock.co.uk"></label></div>
-        <div class="pf-tools" style="margin-top:10px"><span class="hint" style="flex:1;margin:0">Makes a login with a temporary password for you to send them. Someone who already has a customer login is just given access to this portfolio too.</span><button class="btn pri" type="button" id="pfCuAdd">Create login</button></div>
+        <div class="pf-tools" style="margin-top:10px"><span class="hint" style="flex:1;margin:0">They're emailed straight away: a welcome to the portal, what they can do in it and who we are, with a link to choose their own password (it works for 7 days). Someone who already has a customer login is just given access to this portfolio too. The wording is in Admin → Reminders.</span><button class="btn pri" type="button" id="pfCuAdd">Invite</button></div>
         <div id="pfCuNew"></div>` : `<p class="note w">Only an admin can add or remove customer logins.</p>`}
       </section>
       <section class="card"><h2>Quote shown to the customer</h2>
@@ -1291,32 +1290,41 @@ const PORTFOLIO = (()=>{
     $('pfCuAdd').onclick = async ()=>{
       const name = $('pfCuName').value.trim(), email = $('pfCuEmail').value.trim();
       if(!email){ flash('Enter their email address'); return; }
-      const b = $('pfCuAdd'); b.disabled = true; b.textContent = 'Creating…';
+      const b = $('pfCuAdd'); b.disabled = true; b.textContent = 'Sending…';
       try{
         const r = await fn({action:'create', portfolioId:cur.id, email, name});
-        if(r.password){ lastLogin = {pid:cur.id, email:email.toLowerCase(), password:r.password, name}; showNewLogin(lastLogin); flash('Login created'); }
-        else { lastLogin = null; $('pfCuNew').innerHTML = `<p class="note g">${esc(email)} already had a customer login. They can now see this portfolio too with their existing password.</p>`; flash('Access added'); }
+        const who = esc(name || email);
+        lastLogin = {pid:cur.id, html: r.emailed
+          ? `<p class="note g">${r.existing ? `${who} already had a customer login, so they can now see this portfolio too. We've emailed them to let them know.` : `Invitation emailed to ${esc(email.toLowerCase())}. They'll choose their own password from the link in the email.`}</p>`
+          : r.link ? linkNote(who, r.link, 'welcome') : `<p class="note w">${who} already had a customer login and can now see this portfolio, but the email didn't send (Admin → Email). Let them know yourself.</p>`};
+        showNewLogin(lastLogin); flash(r.emailed ? 'Invitation sent' : 'Login made – email not sent');
         $('pfCuName').value = ''; $('pfCuEmail').value = ''; loadCustomers();
       }catch(e){ flash(e.message); $('pfCuNew').innerHTML = `<p class="note b">${esc(e.message)}</p>`; }
-      b.disabled = false; b.textContent = 'Create login';
+      b.disabled = false; b.textContent = 'Invite';
     };
+  }
+  // only when email isn't working: the one-time link, to pass on privately
+  function linkNote(who, link, kind){
+    return `<div class="pf-login"><b>The email didn't send (check Admin → Email)</b><p class="hint" style="margin:4px 0 8px">Send ${who} this link privately so they can ${kind==='welcome'?'choose their password':'set a new password'}. It works once, for 7 days.</p><pre>${esc(link)}</pre>
+      <div class="pf-tools" style="margin-top:8px"><span style="flex:1"></span><button class="btn pri" type="button" data-copylink="${esc(link)}">Copy link</button></div></div>`;
   }
   function showNewLogin(l){
     const el = $('pfCuNew'); if(!el) return;
-    el.innerHTML = `<div class="pf-login"><b>Send these details to ${esc(l.name||l.email)}</b><pre>${esc(loginText(l))}</pre><p class="hint" style="margin:6px 0 0">The password is only shown now. If it gets lost, press <b>New password</b> next to their name.</p>
-      <div class="pf-tools" style="margin-top:8px"><span style="flex:1"></span>${l.email?`<a class="btn" href="mailto:${esc(l.email)}?subject=${encodeURIComponent('Your Purgō customer login')}&body=${encodeURIComponent(loginText(l))}">Open in email</a>`:''}<button class="btn pri" type="button" id="pfCuCopy">Copy</button></div></div>`;
-    $('pfCuCopy').onclick = async ()=>{ try{ await navigator.clipboard.writeText(loginText(l)); flash('Copied'); }catch(e){ flash('Copy was blocked by the browser'); } };
+    el.innerHTML = l.html || '';
+    el.querySelectorAll('[data-copylink]').forEach(b=> b.onclick = async ()=>{ try{ await navigator.clipboard.writeText(b.dataset.copylink); flash('Copied'); }catch(e){ flash('Copy was blocked by the browser'); } });
   }
   async function loadCustomers(){
     const el = $('pfCustList'); if(!el) return;
     try{
       const r = await fn({action:'list', portfolioId:cur.id}); custCache = r.customers || [];
       if(!$('pfCustList')) return;
-      $('pfCustList').innerHTML = custCache.length ? `<div class="qlist">${custCache.map(c=>`<div class="qitem"><div class="m"><b>${esc(c.name||c.email)}</b><small>${esc(c.email)}${c.active?'':' · switched off'}</small><small>${c.lastSignIn?'Last signed in '+fmtD(c.lastSignIn):'Not signed in yet'} · added ${fmtD(c.added)}${c.addedBy?' by '+esc(c.addedBy):''}</small></div><span></span><div class="qacts"><button class="btn sm" type="button" data-cureset="${c.userId}">New password</button><button class="btn sm del" type="button" data-curm="${c.userId}">Remove</button></div></div>`).join('')}</div>` : '<p class="hint">No customer logins yet.</p>';
+      $('pfCustList').innerHTML = custCache.length ? `<div class="qlist">${custCache.map(c=>`<div class="qitem"><div class="m"><b>${esc(c.name||c.email)}</b><small>${esc(c.email)}${c.active?'':' · switched off'}</small><small>${c.lastSignIn?'Last signed in '+fmtD(c.lastSignIn):'Not signed in yet'} · added ${fmtD(c.added)}${c.addedBy?' by '+esc(c.addedBy):''}</small></div><span></span><div class="qacts"><button class="btn sm" type="button" data-cureset="${c.userId}" title="Emails them a link to set a new password">Email password link</button><button class="btn sm del" type="button" data-curm="${c.userId}">Remove</button></div></div>`).join('')}</div>` : '<p class="hint">No customer logins yet.</p>';
       $('pfCustList').querySelectorAll('[data-cureset]').forEach(b=> b.onclick = async ()=>{
         const c = custCache.find(x=>x.userId===b.dataset.cureset);
-        if(!confirmInline('cur'+c.userId, `Press New password again to replace ${c.name||c.email}'s password.`)) return;
-        try{ const r = await fn({action:'reset', userId:c.userId}); lastLogin = {pid:cur.id, email:c.email, password:r.password, name:c.name}; showNewLogin(lastLogin); flash('New password made'); }catch(e){ flash(e.message); }
+        if(!confirmInline('cur'+c.userId, `Press again to email ${c.name||c.email} a link to set a new password. Their current password keeps working until they do.`)) return;
+        try{ const r = await fn({action:'reset', userId:c.userId, portfolioId:cur.id});
+          lastLogin = {pid:cur.id, html: r.emailed ? `<p class="note g">Password link emailed to ${esc(c.email)}.</p>` : linkNote(esc(c.name||c.email), r.link, 'reset')};
+          showNewLogin(lastLogin); flash(r.emailed ? 'Password link sent' : 'Email not sent'); }catch(e){ flash(e.message); }
       });
       $('pfCustList').querySelectorAll('[data-curm]').forEach(b=> b.onclick = async ()=>{
         const c = custCache.find(x=>x.userId===b.dataset.curm);

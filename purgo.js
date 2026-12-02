@@ -1234,6 +1234,42 @@ $('resetForm').addEventListener('submit', async e=>{
   $('resetForm').hidden = true; $('loginForm').hidden = false; loginMsg('', 'Password saved.');
   const {data:{session}} = await sb.auth.getSession(); if(session) await enter(session.user);
 });
+// the "set your password" link from a welcome or new-password email: /?setup=<token>
+const SETUP = new URLSearchParams(location.search).get('setup');
+async function setupFn(body){
+  const {data, error} = await sb.functions.invoke('customer-accounts', {body});
+  if(error){ let m = error.message; try{ const j = await error.context.json(); if(j && j.error) m = j.error; }catch(e){} throw new Error(m); }
+  if(data && data.error) throw new Error(data.error);
+  return data;
+}
+function setupDone(){ history.replaceState(null, '', location.pathname + location.hash); }
+async function startSetup(){
+  show('login'); $('loginForm').hidden = true; $('resetForm').hidden = true; loginMsg();
+  try{
+    const r = await setupFn({action:'checkSetup', token:SETUP});
+    const first = String(r.name||'').trim().split(/\s+/)[0];
+    $('suTitle').textContent = r.purpose==='reset' ? 'Set a new password' : `Welcome${first?', '+first:''}`;
+    $('suHint').textContent = `${r.purpose==='reset' ? 'Choose a new password' : 'Choose a password'} for ${r.email}. You'll use it with your email address to sign in from now on.`;
+    $('suEmail').value = r.email; $('lgEmail').value = r.email;
+    $('setupForm').hidden = false; $('suPass').focus();
+  }catch(e){ setupDone(); $('loginForm').hidden = false; loginMsg(e.message); }
+}
+$('setupForm').addEventListener('submit', async e=>{
+  e.preventDefault();
+  const a = $('suPass').value, b = $('suPass2').value;
+  if(a.length < 8){ loginMsg('Use at least 8 characters.'); return; }
+  if(a !== b){ loginMsg('The two passwords are different.'); return; }
+  loginMsg(); $('suBtn').disabled = true; $('suBtn').textContent = 'Saving…';
+  try{
+    const r = await setupFn({action:'setPassword', token:SETUP, password:a});
+    setupDone();
+    const {data, error} = await sb.auth.signInWithPassword({email:r.email, password:a});
+    $('setupForm').hidden = true; $('suPass').value = ''; $('suPass2').value = '';
+    if(error){ $('loginForm').hidden = false; loginMsg('', 'Password saved. Sign in with it below.'); return; }
+    await enter(data.user);
+  }catch(err){ loginMsg(err.message); }
+  $('suBtn').disabled = false; $('suBtn').textContent = 'Save password and sign in';
+});
 $('signOut').onclick = async ()=>{
   if(outbox().length && !confirmInline('signOut', 'Quotes are still waiting to upload. Tap Sign out again to sign out anyway.')) return;
   if(ME) LS.del('purgoPB:'+ME.id);
@@ -1652,6 +1688,7 @@ async function boot(){
     if(ev==='PASSWORD_RECOVERY'){ show('login'); $('loginForm').hidden = true; $('resetForm').hidden = false; loginMsg(); }
     if(ev==='SIGNED_OUT' && ME){ ME = null; ROLE = null; document.body.classList.remove('is-admin','is-customer'); if(typeof PORTAL!=='undefined') PORTAL.reset(); show('login'); }
   });
+  if(SETUP){ await startSetup(); return; }
   const {data:{session}} = await sb.auth.getSession();
   if(session && !/type=recovery/.test(location.hash)) await enter(session.user);
   else if(!/type=recovery/.test(location.hash)) show('login');

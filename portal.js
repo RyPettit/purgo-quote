@@ -240,7 +240,7 @@ const PORTAL = (()=>{
       <section class="card"><h3 style="margin-top:0">Your team</h3>
         <p class="hint">Everyone here can sign in and see this account. Add colleagues who need access; we email them their login.</p>
         <div class="qlist">${(team||[]).map(t=>`<div class="qitem"><div class="m"><b>${esc(t.name||t.email)}${t.me?' <span class="hint">(you)</span>':''}</b><small>${esc(t.email||'')}${t.added_by?' · added by '+esc(t.added_by.replace(' (customer)','')):''}</small></div>${t.me||previewOf?'':`<button class="btn sm del" type="button" data-rmt="${t.id}">Remove</button>`}</div>`).join('') || '<p class="hint">Only you so far.</p>'}</div>
-        ${newLogin ? `<div class="note ${newLogin.password?'w':''}" style="margin-top:10px">${newLogin.emailed ? `We've emailed ${esc(newLogin.name)} their login.` : newLogin.password ? `Login made for ${esc(newLogin.name)}. Our email isn't working just now, so please pass this on to them privately: <b>${esc(location.origin)}</b> · ${esc(newLogin.email)} · temporary password <code>${esc(newLogin.password)}</code> (shown once).` : `${esc(newLogin.name)} already had a Purgō login and can now see this account.`}</div>` : ''}
+        ${newLogin ? `<div class="note ${newLogin.link?'w':''}" style="margin-top:10px">${newLogin.emailed ? (newLogin.existing ? `${esc(newLogin.name)} already had a Purgō login, so they can now see this account too. We've emailed them to let them know.` : `We've emailed ${esc(newLogin.name)} an invitation. They'll choose their own password from the link in it.`) : newLogin.link ? `Login made for ${esc(newLogin.name)}, but our email isn't working just now. Please send them this link privately so they can choose their password (it works once, for 7 days): <code style="word-break:break-all">${esc(newLogin.link)}</code>` : `${esc(newLogin.name)} already had a Purgō login and can now see this account.`}</div>` : ''}
         <h4 class="pf-h4">Add a colleague</h4>
         <div class="fields"><label class="f">Name<input id="tmName" maxlength="80"></label><label class="f">Email<input id="tmEmail" type="email" autocapitalize="off" maxlength="200"></label></div>
         <div class="vb-actions" style="margin-top:10px">${previewOf?'<span class="hint" style="margin:0">Preview: the customer adds colleagues here.</span>':''}<button class="btn pri" type="button" id="tmAdd" ${previewOf?'disabled':''}>Add colleague</button></div></section>
@@ -273,7 +273,7 @@ const PORTAL = (()=>{
       const {data, error} = await sb.functions.invoke('customer-accounts', {body:{action:'invite', portfolioId:P.id, name, email}});
       let msg = data && data.error; if(error && !msg){ try{ msg = (await error.context.json()).error; }catch(x){ msg = error.message; } }
       if(msg){ add.disabled = false; flash('Not added: ' + msg); return; }
-      newLogin = {name, email, emailed:data.emailed, password:data.password}; team = null; renderAccount(box);
+      newLogin = {name, email, emailed:data.emailed, link:data.link, existing:data.existing}; team = null; renderAccount(box);
     };
   }
 

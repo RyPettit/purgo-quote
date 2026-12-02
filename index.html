@@ -71,6 +71,15 @@
       <label class="f">New password<input id="rsPass" type="password" autocomplete="new-password" minlength="8" required></label>
       <button class="btn pri" type="submit">Save password</button>
     </form>
+    <form id="setupForm" hidden>
+      <h2 style="margin:0 0 4px" id="suTitle">Welcome</h2>
+      <p class="hint" id="suHint">Choose a password for your login.</p>
+      <input id="suEmail" type="email" autocomplete="username" hidden>
+      <label class="f">New password<input id="suPass" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label class="f">Type it again<input id="suPass2" type="password" autocomplete="new-password" minlength="8" required></label>
+      <p class="hint" style="margin:0">At least 8 characters.</p>
+      <button class="btn pri" type="submit" id="suBtn">Save password and sign in</button>
+    </form>
     <p class="note b" id="lgErr" hidden></p>
     <p class="hint" id="lgMsg" hidden></p>
   </section>
@@ -312,9 +321,9 @@
 <main id="view-jobs" class="wrap" hidden></main>
 
 <main id="view-invoices" class="wrap" hidden></main>
-<!-- PORTFOLIOS (filled by portfolio.js?v=aa9748761b) -->
+<!-- PORTFOLIOS (filled by portfolio.js?v=47761586b2) -->
 <main id="view-portfolio" class="wrap" hidden></main>
-<!-- CUSTOMER PORTAL (filled by portal.js?v=baa036f632) -->
+<!-- CUSTOMER PORTAL (filled by portal.js?v=7fa0da9814) -->
 <main id="view-portal" class="wrap" hidden></main>
 
 <main id="view-marketing" class="wrap" hidden>
@@ -462,18 +471,18 @@
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="config.js"></script>
 <script src="vendor/supabase-2.117.3.js"></script>
-<script src="purgo.js?v=93f6d4abb0"></script>
+<script src="purgo.js?v=b8730095fd"></script>
 <script src="measure.js?v=f88bc2a42d"></script>
-<script src="portfolio.js?v=aa9748761b"></script>
+<script src="portfolio.js?v=47761586b2"></script>
 <script src="mail.js?v=59e3927492"></script>
 <script src="accounts.js?v=cf60178550"></script>
 <script src="jobs.js?v=a2bc2b6261"></script>
 <script src="invoices.js?v=49043cef7d"></script>
-<script src="reminders.js?v=786eee3739"></script>
+<script src="reminders.js?v=e233fd5e76"></script>
 <script src="home.js?v=abe276cebe"></script>
 <script src="today.js?v=c1bd3816b5"></script>
 <script src="growth.js?v=8f76452283"></script>
-<script src="portal.js?v=baa036f632"></script>
+<script src="portal.js?v=7fa0da9814"></script>
 <script src="website.js?v=afe6545b23"></script>
 <script src="letters.js?v=e78dab31c1"></script>
 </body>
