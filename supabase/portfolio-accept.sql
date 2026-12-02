@@ -85,6 +85,7 @@ begin
     'sites', coalesce((select jsonb_agg(jsonb_build_object(
         'id', s.id, 'ref', s.ref, 'name', s.name, 'address', s.address, 'postcode', s.postcode, 'lat', s.lat, 'lng', s.lng,
         'accepted', s.accepted_at,
+        'is_group', exists (select 1 from portfolio_sites k where k.portfolio_id = s.portfolio_id and k.data->>'parentId' = s.id::text),
         'job', jsonb_build_object('status', s.data->'job'->'status', 'booked', s.data->'job'->'booked',
                                   'done', s.data->'job'->'done', 'reason', s.data->'job'->'reason'),
         'report', case when (s.data->'job'->>'shareReport')::boolean then s.data->'job'->'report' end,
