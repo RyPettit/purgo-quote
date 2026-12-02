@@ -100,7 +100,7 @@ const INVOICES = (()=>{
   }
 
   /* ---------- making invoices ---------- */
-  async function header(a){ return {account_id:a.id, bill_name:a.name, bill_address:[a.billing_line, a.billing_postcode].filter(Boolean).join(', ') || null, email:a.email||null, created_by_name:ME.name}; }
+  async function header(a){ return {account_id:a.id, bill_name:a.name, bill_address:[a.billing_line, a.billing_postcode].filter(Boolean).join(', ') || null, email:a.accounts_email||a.email||null, created_by_name:ME.name}; }
   async function createBlank(a){
     const {data, error} = await sb.from('invoices').insert(await header(a)).select('id').single();
     if(error){ flash('Not made: ' + error.message); return null; }
