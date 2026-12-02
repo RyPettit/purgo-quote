@@ -10,7 +10,15 @@
    ===================================================================== */
 const PORTAL = (()=>{
   const BUCKET = 'portfolio-photos';
-  const JOB = {'':['Not started yet','todo'], booked:['Booked','booked'], done:['Completed','done'], noaccess:["Couldn't access",'bad']};
+  const JOB = {booked:['Booked','booked'], done:['Completed','done'], noaccess:["Couldn't access",'bad']};
+  // a property with no visit on: where it stands with the quote
+  const STAGE = {toquote:['Waiting for a quote','todo'], quoted:['Quoted – to accept','warn'], accepted:['Accepted – to be booked','todo']};
+  function stageOf(s){
+    if(JOB[js(s)]) return JOB[js(s)];
+    if((P.accepted||[]).some(a=>a.id===s.id)) return STAGE.accepted;
+    if(P.quote && Array.isArray(P.quote.items) && P.quote.items.some(i=>i.id===s.id)) return STAGE.quoted;
+    return STAGE.toquote;
+  }
   const COND = {light:'Light – routine debris', moderate:'Moderate – full in places', heavy:'Heavy – blocked / overflowing', veg:'Vegetation growing'};
   let list = null, P = null, tab = 'overview', siteId = null, previewOf = null, filter = null, q = '', keepTab = false;
   const urls = {};
@@ -128,7 +136,7 @@ const PORTAL = (()=>{
       siteId = null; render(); window.scrollTo(0,0); });
   }
   function siteLine(s){
-    const j = s.job || {}, st = JOB[js(s)] || JOB[''];
+    const j = s.job || {}, st = stageOf(s);
     const when = js(s)==='done' ? fmtD(j.done) : js(s)==='booked' ? (j.booked ? fmtD(j.booked) : 'Date to be confirmed') : js(s)==='noaccess' ? (j.reason||'') : '';
     return `<a href="#" class="pt-line" data-site="${s.id}"><b>${esc(rf(s))}. ${esc(s.name||s.address)}</b><small><span class="pt-st ${st[1]}">${st[0]}</span>${when?' '+esc(when):''}${s.photos&&s.photos.length?` · ${s.photos.length} photo${s.photos.length>1?'s':''}`:''}</small></a>`;
   }
@@ -143,7 +151,7 @@ const PORTAL = (()=>{
       <div class="pf-tools"><input type="search" id="ptQ" placeholder="Search name, address, postcode…" value="${esc(q)}">
         <select id="ptF"><option value="">All</option>${[['toquote','Waiting for a quote'],['quoted','Quoted, to accept'],['accepted','Accepted']].map(([k,l])=>`<option value="k:${k}" ${filter===k?'selected':''}>${l} (${sets[k].size})</option>`).join('')}${Object.entries(JOB).map(([k,v])=>`<option value="k:${k}" ${filter===k?'selected':''}>${v[0]} (${P.sites.filter(s=>js(s)===k).length})</option>`).join('')}</select></div>
       <div class="pf-tbl"><table class="pt-tbl"><thead><tr><th>#</th><th>Property</th><th>Status</th><th>Date</th><th class="r">Photos</th><th>Report</th></tr></thead>
-      <tbody>${rows.map(s=>{ const st = JOB[js(s)]||JOB[''], j = s.job||{}; return `<tr data-site="${s.id}"><td>${esc(rf(s))}</td><td><b>${esc(s.name||s.address)}</b><small>${s.name?esc(s.address)+', ':''}${esc(s.postcode||'')}</small></td><td><span class="pt-st ${st[1]}">${st[0]}</span></td><td>${js(s)==='done'?fmtD(j.done):js(s)==='booked'?(fmtD(j.booked)||'TBC'):''}</td><td class="r">${(s.photos||[]).length||''}</td><td>${s.report?'✓':''}${(s.files||[]).length?` <small>${s.files.length} file${s.files.length>1?'s':''}</small>`:''}</td></tr>`; }).join('') || '<tr><td colspan="6"><small>No properties match.</small></td></tr>'}</tbody></table></div></section>`;
+      <tbody>${rows.map(s=>{ const st = stageOf(s), j = s.job||{}; return `<tr data-site="${s.id}"><td>${esc(rf(s))}</td><td><b>${esc(s.name||s.address)}</b><small>${s.name?esc(s.address)+', ':''}${esc(s.postcode||'')}</small></td><td><span class="pt-st ${st[1]}">${st[0]}</span></td><td>${js(s)==='done'?fmtD(j.done):js(s)==='booked'?(fmtD(j.booked)||'TBC'):''}</td><td class="r">${(s.photos||[]).length||''}</td><td>${s.report?'✓':''}${(s.files||[]).length?` <small>${s.files.length} file${s.files.length>1?'s':''}</small>`:''}</td></tr>`; }).join('') || '<tr><td colspan="6"><small>No properties match.</small></td></tr>'}</tbody></table></div></section>`;
     $('ptQ').oninput = e=>{ q = e.target.value; const p = e.target.selectionStart; renderSites(box); const el = $('ptQ'); el.focus(); el.setSelectionRange(p,p); };
     $('ptF').onchange = e=>{ filter = e.target.value ? e.target.value.slice(2) : null; renderSites(box); };
     box.querySelectorAll('tr[data-site]').forEach(r=> r.onclick = ()=>{ siteId = r.dataset.site; render(); window.scrollTo(0,0); });
@@ -152,7 +160,7 @@ const PORTAL = (()=>{
   function renderSite(box){
     const S = P.sites, i = S.findIndex(x=>x.id===siteId), s = S[i];
     if(!s){ siteId = null; return render(); }
-    const j = s.job || {}, st = JOB[js(s)] || JOB[''], r = s.report, ph = s.photos || [];
+    const j = s.job || {}, st = stageOf(s), r = s.report, ph = s.photos || [];
     const grp = k => ph.filter(p=>(p.stage||'after')===k);
     const gal = (title, a) => a.length ? `<h4 class="pf-h4">${title}</h4><div class="pt-gal">${a.map(p=>`<figure><img src="${esc(src(p))}" data-full="${esc(p.path)}" alt="${esc(p.caption||title)}" loading="lazy">${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`).join('')}</div>` : '';
     box.innerHTML = `

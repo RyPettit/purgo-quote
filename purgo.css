@@ -807,3 +807,4 @@ small.fu-next.ok{color:var(--good)!important;font-weight:600}
 .pt-hist summary small{display:block;color:var(--muted);font-weight:400}
 .pt-hist .pt-gal{margin-top:8px}
 .pt-htbl td small{display:block;color:var(--muted)}
+.pt-st.warn{background:#fff4e0;color:#a5620b}
