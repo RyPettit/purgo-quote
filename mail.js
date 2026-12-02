@@ -169,7 +169,7 @@ const MAIL = (()=>{
   }
 
   /* ---------- notification bell ---------- */
-  const ICON = {quote_accepted:'✓', quote_declined:'✕', quote_question:'?', email_in:'✉', invoice_paid:'£', feedback:'★', repeat_yes:'↻', website_enquiry:'⌂', portfolio_accepted:'✓'};
+  const ICON = {quote_accepted:'✓', quote_declined:'✕', quote_question:'?', email_in:'✉', invoice_paid:'£', feedback:'★', repeat_yes:'↻', website_enquiry:'⌂', portfolio_accepted:'✓', portfolio_quote_viewed:'👁', quote_viewed:'👁'};
   function bellUI(){
     if($('bell')) return;
     const u = $('tbUser'); if(!u) return;

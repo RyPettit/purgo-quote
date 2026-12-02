@@ -1038,6 +1038,21 @@ const PORTFOLIO = (()=>{
       <small>${fmtD(a.created_at)} · ${esc(a.accepted_by_name||'')}${a.by_staff?' (recorded by staff)':' online'}${+a.disc?` · ${gbp(+a.disc)} portfolio discount`:''}</small>
       ${a.note?`<small>“${esc(a.note)}”</small>`:''}<small class="pf-acc-sites">${a.site_ids.map(nm).map(esc).join(' · ')}</small></div></div>`).join('')}</div>` : '';
   }
+  async function loadActivity(){
+    const {data, error} = await sb.rpc('portfolio_activity', {pid:cur.id});
+    const el = $('pfActList'); if(!el) return;
+    if(error){ el.innerHTML = `<p class="note b">Could not load activity: ${esc(error.message)}</p>`; return; }
+    const at = v => { const d = new Date(v); return `${fmtD(v)} ${d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}`; };
+    const what = {portal_open:'Opened the portal', portfolio_quote_view:'Looked at the quote'};
+    const rows = data || [];
+    const last = k => rows.find(r=>r.kind===k);
+    el.innerHTML = rows.length ? `<div class="pf-stats" style="margin:6px 0 10px">
+        <div class="stat"><span>Last in the portal</span><b style="font-size:.95rem">${last('portal_open') ? at(last('portal_open').created_at) : 'Not yet'}</b></div>
+        <div class="stat"><span>Last looked at the quote</span><b style="font-size:.95rem">${last('portfolio_quote_view') ? at(last('portfolio_quote_view').created_at) : 'Not yet'}</b></div>
+        <div class="stat"><span>Quote looks</span><b>${rows.filter(r=>r.kind==='portfolio_quote_view').length}</b></div></div>
+      <div class="qlist">${rows.slice(0,25).map(r=>`<div class="qitem"><div class="m"><b>${esc(what[r.kind]||r.kind)}</b><small>${esc(r.who||'')} · ${at(r.created_at)}</small></div></div>`).join('')}</div>`
+      : '<p class="hint" style="margin:0">Nothing yet. Once a customer login signs in, it shows here.</p>';
+  }
   function recordAcceptance(){
     const q = cur.customer_quote; if(!q || !Array.isArray(q.items)) return;
     const open = q.items.filter(i=>sites[i.id] && !sites[i.id].accepted_at);
@@ -1102,12 +1117,16 @@ const PORTFOLIO = (()=>{
         <div id="pfAccList"></div>
         ${q && Array.isArray(q.items) ? `<div class="pf-tools" style="margin-top:10px"><span class="hint" style="flex:1;margin:0">Customer said yes by email or phone? Record it here.</span><button class="btn" type="button" id="pfAccRec">Record an acceptance</button></div>` : ''}
       </section>
+      <section class="card"><h2>Customer activity</h2>
+        <p class="hint">When their logins open the portal and look at the quote. Your previews aren't counted.</p>
+        <div id="pfActList"><p class="hint">Loading…</p></div>
+      </section>
       <section class="card"><h2>Portfolio documents</h2>
         <p class="hint">For the whole portfolio – RAMS, insurance certificate, a summary report. Files for one property go on that property's page.</p>
         <div class="pf-files">${cur.files.map((f,ix)=>fileRow(f, `data-psh="${ix}"`, `data-prm="${ix}"`)).join('') || '<p class="hint" style="margin:0">None yet.</p>'}</div>
         <div class="pf-lenbar"><button class="btn sm" type="button" id="pfPAdd">+ Add document</button><input type="file" id="pfPFile" accept="application/pdf,image/*" multiple hidden></div>
       </section></div>`;
-    loadAcceptances();
+    loadAcceptances(); loadActivity();
     if($('pfAccRec')) $('pfAccRec').onclick = recordAcceptance;
     $('pfPreview').onclick = ()=>{ if(typeof PORTAL==='undefined'){ flash('Customer view is not available'); return; } PORTAL.preview(cur.id); };
     $('pfQPub').onclick = async ()=>{
