@@ -1,5 +1,5 @@
 /* =====================================================================
-   Purgō Portfolios: one quote covering many properties for one client
+   Purgō Portfolios: a directory of the properties a client manages, in one place
    (e.g. a block management company). Survey each property (live Google
    satellite + Street View, saved images with a review tick, site photos),
    price it from the shared price list, and produce one customer quote.
