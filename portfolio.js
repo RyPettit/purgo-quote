@@ -1103,7 +1103,6 @@ const PORTFOLIO = (()=>{
     if(data && data.error) throw new Error(data.error);
     return data;
   }
-  let custCache = null, lastLogin = null;
   /* ---------- online acceptance (supabase/portfolio-accept.sql) ---------- */
   const acceptedN = () => { const q = cur.customer_quote; return q && Array.isArray(q.items) ? q.items.filter(i=>sites[i.id] && sites[i.id].accepted_at).length : 0; };
   async function loadAcceptances(){
@@ -1221,12 +1220,8 @@ const PORTFOLIO = (()=>{
         ${cur.account_id ? `<div class="pf-tools" style="margin-top:10px"><span style="flex:1"></span><button class="btn" type="button" id="pfOpenAcc">Open the account</button></div>` : ''}
       </section>
       <section class="card"><h2>Customer logins</h2>
-        ${ROLE==='admin' ? `
-        <div id="pfCustList"><p class="hint">Loading…</p></div>
-        <h3>Invite someone</h3>
-        <div class="fields"><label class="f">Name<input id="pfCuName" placeholder="e.g. Sarah Jones"></label><label class="f">Email<input id="pfCuEmail" type="email" placeholder="sarah@pureblock.co.uk"></label></div>
-        <div class="pf-tools" style="margin-top:10px"><span class="hint" style="flex:1;margin:0">They're emailed straight away: a welcome to the portal, what they can do in it and who we are, with a link to choose their own password (it works for 7 days). Someone who already has a customer login is just given access to this portfolio too. The wording is in Admin → Reminders.</span><button class="btn pri" type="button" id="pfCuAdd">Invite</button></div>
-        <div id="pfCuNew"></div>` : `<p class="note w">Only an admin can add or remove customer logins.</p>`}
+        <p class="hint">Logins belong to the customer's account, so the people you invite see everything on it: this portfolio, plus any other sites, visits, quotes and invoices. Invite people, send password links and remove logins on the account page, in its <b>Customer portal</b> tab.</p>
+        ${cur.account_id ? `<div class="pf-tools" style="margin-top:10px"><span style="flex:1"></span><button class="btn pri" type="button" id="pfToPortal">Manage logins on the account</button></div>` : '<p class="note w">Link this portfolio to an account first (account page → Portfolios → Add portfolio → link an existing portfolio).</p>'}
       </section>
       <section class="card"><h2>Quote shown to the customer</h2>
         <p class="hint">${q ? `Shared on ${fmtD(q.publishedAt)}${q.publishedBy?' by '+esc(q.publishedBy):''}. The customer sees that version until you share it again – later price changes don't reach them on their own.` : 'Not shared. When you share it, the customer sees the quote as it stands now (without the survey images).'}</p>
@@ -1284,54 +1279,7 @@ const PORTFOLIO = (()=>{
       const f = cur.files[+b.dataset.prm]; if(!f || !confirmInline('pfPrm'+f.path, 'Press again to remove this document.')) return;
       cur.files.splice(+b.dataset.prm, 1); savePortfolioFiles(); sb.storage.from(BUCKET).remove([f.path]).catch(()=>{}); render(); flash('Document removed');
     });
-    if(ROLE!=='admin') return;
-    if(lastLogin && lastLogin.pid===cur.id) showNewLogin(lastLogin);
-    loadCustomers();
-    $('pfCuAdd').onclick = async ()=>{
-      const name = $('pfCuName').value.trim(), email = $('pfCuEmail').value.trim();
-      if(!email){ flash('Enter their email address'); return; }
-      const b = $('pfCuAdd'); b.disabled = true; b.textContent = 'Sending…';
-      try{
-        const r = await fn({action:'create', portfolioId:cur.id, email, name});
-        const who = esc(name || email);
-        lastLogin = {pid:cur.id, html: r.emailed
-          ? `<p class="note g">${r.existing ? `${who} already had a customer login, so they can now see this portfolio too. We've emailed them to let them know.` : `Invitation emailed to ${esc(email.toLowerCase())}. They'll choose their own password from the link in the email.`}</p>`
-          : r.link ? linkNote(who, r.link, 'welcome') : `<p class="note w">${who} already had a customer login and can now see this portfolio, but the email didn't send (Admin → Email). Let them know yourself.</p>`};
-        showNewLogin(lastLogin); flash(r.emailed ? 'Invitation sent' : 'Login made – email not sent');
-        $('pfCuName').value = ''; $('pfCuEmail').value = ''; loadCustomers();
-      }catch(e){ flash(e.message); $('pfCuNew').innerHTML = `<p class="note b">${esc(e.message)}</p>`; }
-      b.disabled = false; b.textContent = 'Invite';
-    };
-  }
-  // only when email isn't working: the one-time link, to pass on privately
-  function linkNote(who, link, kind){
-    return `<div class="pf-login"><b>The email didn't send (check Admin → Email)</b><p class="hint" style="margin:4px 0 8px">Send ${who} this link privately so they can ${kind==='welcome'?'choose their password':'set a new password'}. It works once, for 7 days.</p><pre>${esc(link)}</pre>
-      <div class="pf-tools" style="margin-top:8px"><span style="flex:1"></span><button class="btn pri" type="button" data-copylink="${esc(link)}">Copy link</button></div></div>`;
-  }
-  function showNewLogin(l){
-    const el = $('pfCuNew'); if(!el) return;
-    el.innerHTML = l.html || '';
-    el.querySelectorAll('[data-copylink]').forEach(b=> b.onclick = async ()=>{ try{ await navigator.clipboard.writeText(b.dataset.copylink); flash('Copied'); }catch(e){ flash('Copy was blocked by the browser'); } });
-  }
-  async function loadCustomers(){
-    const el = $('pfCustList'); if(!el) return;
-    try{
-      const r = await fn({action:'list', portfolioId:cur.id}); custCache = r.customers || [];
-      if(!$('pfCustList')) return;
-      $('pfCustList').innerHTML = custCache.length ? `<div class="qlist">${custCache.map(c=>`<div class="qitem"><div class="m"><b>${esc(c.name||c.email)}</b><small>${esc(c.email)}${c.active?'':' · switched off'}</small><small>${c.lastSignIn?'Last signed in '+fmtD(c.lastSignIn):'Not signed in yet'} · added ${fmtD(c.added)}${c.addedBy?' by '+esc(c.addedBy):''}</small></div><span></span><div class="qacts"><button class="btn sm" type="button" data-cureset="${c.userId}" title="Emails them a link to set a new password">Email password link</button><button class="btn sm del" type="button" data-curm="${c.userId}">Remove</button></div></div>`).join('')}</div>` : '<p class="hint">No customer logins yet.</p>';
-      $('pfCustList').querySelectorAll('[data-cureset]').forEach(b=> b.onclick = async ()=>{
-        const c = custCache.find(x=>x.userId===b.dataset.cureset);
-        if(!confirmInline('cur'+c.userId, `Press again to email ${c.name||c.email} a link to set a new password. Their current password keeps working until they do.`)) return;
-        try{ const r = await fn({action:'reset', userId:c.userId, portfolioId:cur.id});
-          lastLogin = {pid:cur.id, html: r.emailed ? `<p class="note g">Password link emailed to ${esc(c.email)}.</p>` : linkNote(esc(c.name||c.email), r.link, 'reset')};
-          showNewLogin(lastLogin); flash(r.emailed ? 'Password link sent' : 'Email not sent'); }catch(e){ flash(e.message); }
-      });
-      $('pfCustList').querySelectorAll('[data-curm]').forEach(b=> b.onclick = async ()=>{
-        const c = custCache.find(x=>x.userId===b.dataset.curm);
-        if(!confirmInline('curm'+c.userId, `Press Remove again to stop ${c.name||c.email} seeing this portfolio.`)) return;
-        try{ const r = await fn({action:'remove', portfolioId:cur.id, userId:c.userId}); flash(r.switchedOff ? 'Removed – their login is switched off' : 'Removed from this portfolio'); loadCustomers(); }catch(e){ flash(e.message); }
-      });
-    }catch(e){ if($('pfCustList')) $('pfCustList').innerHTML = `<p class="note b">Could not load customer logins: ${esc(e.message)}</p>`; }
+    const tp = $('pfToPortal'); if(tp) tp.onclick = ()=>{ try{ sessionStorage.setItem('acTab', JSON.stringify({id:cur.account_id, tab:'portal'})); }catch(e){} if(typeof ACCOUNTS!=='undefined') ACCOUNTS.open(cur.account_id); };
   }
 
   /* ---------- settings & import ---------- */

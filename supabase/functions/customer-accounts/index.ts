@@ -1,22 +1,20 @@
-// Purgō: customer logins for the portfolio customer portal.
-// Admins create, re-issue and remove customer accounts from inside the app.
-// A customer account is never staff: its role is set server-side (app_metadata) and the
-// database rules give it nothing but the customer_portfolio() view of its own portfolios.
+// Purgō: customer logins for the customer portal. A login belongs to a customer account and sees everything on it
+// (sites, visits, quotes, invoices and any portfolios). Managed on the account page (Customer portal tab).
+// A customer login is never staff: its role is set server-side (app_metadata) and the database rules give it
+// nothing but the customer_account() / customer_portfolio() views of its own account.
 //
-// Turn "Verify JWT" OFF for this function. It checks the caller itself: the request must carry
-// a signed-in, switched-on Purgō Admin.
+// Turn "Verify JWT" OFF for this function. It checks the caller itself.
 //
-// Actions (POST JSON):
-//   {action:"create", portfolioId, email, name}  -> {emailed, existing, userId, link|null}   welcome email with a set-password link
-//   {action:"reset",  userId, portfolioId}       -> {emailed, link|null}                     emails a set-a-new-password link
-//   {action:"remove", portfolioId, userId}       -> {ok}
-//   {action:"list",   portfolioId}               -> {customers:[{userId,email,name,active,lastSignIn}]}
-//
-// A signed-in customer can add and remove colleagues on a portfolio they belong to:
-//   {action:"invite",          portfolioId, email, name} -> {ok, emailed, link|null, existing}
-//   {action:"removeColleague", portfolioId, userId}      -> {ok}
+// Admin (POST JSON; accountId, or a portfolioId whose account is used):
+//   {action:"create", accountId, email, name}  -> {emailed, existing, userId, link|null}   welcome email with a set-password link
+//   {action:"reset",  accountId, userId}       -> {emailed, link|null}                     emails a set-a-new-password link
+//   {action:"remove", accountId, userId}       -> {ok, switchedOff}
+//   {action:"list",   accountId}               -> {customers:[{userId,email,name,active,lastSignIn,added,addedBy}]}
+// A signed-in customer, on their own account:
+//   {action:"invite",          accountId, email, name} -> {ok, emailed, link|null, existing}
+//   {action:"removeColleague", accountId, userId}      -> {ok}
 // New logins get the welcome email (Admin → Reminders: portal_welcome) with a one-time link to choose their own
-// password; nobody else ever sees it. Purgō gets a bell alert either way. At most 10 logins per portfolio.
+// password; nobody else ever sees it. Purgō gets a bell alert when a customer adds or removes someone. At most 10 logins.
 //
 // No login needed (the link in the email):
 //   {action:"checkSetup", token}            -> {email, name, purpose}
@@ -43,18 +41,18 @@ const sha = async (t: string) => hex(new Uint8Array(await crypto.subtle.digest("
 // a login nobody knows the password of, until the customer sets their own from the link
 const unguessable = () => hex(crypto.getRandomValues(new Uint8Array(24))) + "Aa1";
 
-async function setupLink(db: any, userId: string, pid: string | null, purpose: "welcome" | "reset") {
+async function setupLink(db: any, userId: string, purpose: "welcome" | "reset") {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
-  await db.from("customer_setup_tokens").insert({ token_hash: await sha(token), user_id: userId, portfolio_id: pid, purpose,
+  await db.from("customer_setup_tokens").insert({ token_hash: await sha(token), user_id: userId, purpose,
     expires_at: new Date(Date.now() + LINK_DAYS * 864e5).toISOString() });
   return `${portalUrl()}/?setup=${token}`;
 }
 
 // the welcome email (or a new-password email), from the editable templates in Admin → Reminders
-async function sendPortalEmail(db: any, o: { key: "portal_welcome" | "portal_password"; userId: string; email: string; name: string; pid: string; invitedBy: string; newLogin: boolean }) {
-  const { data: pf } = await db.from("portfolios").select("name,client,account_id").eq("id", o.pid).maybeSingle();
-  const company = pf?.client || pf?.name || "your";
-  const link = o.newLogin || o.key === "portal_password" ? await setupLink(db, o.userId, o.pid, o.key === "portal_welcome" ? "welcome" : "reset") : null;
+async function sendPortalEmail(db: any, o: { key: "portal_welcome" | "portal_password"; userId: string; email: string; name: string; acc: string; invitedBy: string; newLogin: boolean }) {
+  const { data: ac } = await db.from("accounts").select("id,name").eq("id", o.acc).maybeSingle();
+  const company = ac?.name || "your";
+  const link = o.newLogin || o.key === "portal_password" ? await setupLink(db, o.userId, o.key === "portal_welcome" ? "welcome" : "reset") : null;
   const biz = await getBusiness(db), t = await getTemplate(db, o.key);
   const vars: Record<string, string> = { ...businessVars(biz), first_name: firstName(o.name || "", "res"),
     customer_name: o.name || "", company, email: o.email, invited_by: o.invitedBy, link: link || portalUrl(), portal: portalUrl(),
@@ -67,7 +65,7 @@ async function sendPortalEmail(db: any, o: { key: "portal_welcome" | "portal_pas
   try {
     const sent = await trySend(db, { fromName: biz.trading_name || "Purgō", to: [o.email], subject, html: simpleHtml(body.split(/\n{2,}/), button), text: `${body}\n\n${button.text}: ${button.url}` });
     emailed = !!sent;
-    if (sent && pf?.account_id) await db.from("account_comms").insert({ account_id: pf.account_id, kind: "email", direction: "out", subject, body: body.slice(0, 6000),
+    if (sent && ac) await db.from("account_comms").insert({ account_id: ac.id, kind: "email", direction: "out", subject, body: body.slice(0, 6000),
       from_addr: sent.from, to_addr: o.email, message_id: sent.id, thread_id: sent.threadId, created_by_name: o.invitedBy, meta: { via: "gmail", portal: o.key } });
   } catch (e) { console.error("portal email", (e as Error).message); }
   // if email isn't working, the link comes back so whoever pressed the button can pass it on privately
@@ -95,39 +93,73 @@ async function setupAction(db: any, action: string, body: any) {
   return reply({ email: p.email });
 }
 
-// what a customer may do: add or remove colleagues on a portfolio they belong to
-async function customerAction(db: any, uid: string, myName: string, action: string, body: any) {
+// which account a request is about: accountId, or the account of a portfolioId (older screens)
+async function accountOf(db: any, body: any): Promise<string | null> {
+  const acc = String(body.accountId || "");
+  if (UUID.test(acc)) { const { data } = await db.from("accounts").select("id").eq("id", acc).maybeSingle(); return data ? data.id : null; }
   const pid = String(body.portfolioId || "");
-  if (!UUID.test(pid)) return reply({ error: "Unknown portfolio." }, 400);
-  const { data: mine } = await db.from("portfolio_customers").select("user_id").eq("portfolio_id", pid).eq("user_id", uid).maybeSingle();
-  if (!mine) return reply({ error: "This portfolio is not available to your account." }, 403);
-  const { data: pf } = await db.from("portfolios").select("name,client").eq("id", pid).maybeSingle();
-  const alert = async (title: string) => { await db.from("notifications").insert({ kind: "portfolio_team", title, body: pf?.name || "", portfolio_id: pid }); };
+  if (UUID.test(pid)) { const { data } = await db.from("portfolios").select("account_id").eq("id", pid).maybeSingle(); return data?.account_id || null; }
+  return null;
+}
+// switch a login off when it no longer has any account (or older portfolio) access
+async function switchOffIfUnused(db: any, userId: string) {
+  const [{ count: a }, { count: p }] = await Promise.all([
+    db.from("account_customers").select("*", { count: "exact", head: true }).eq("user_id", userId),
+    db.from("portfolio_customers").select("*", { count: "exact", head: true }).eq("user_id", userId)]);
+  if (!a && !p) { await db.from("profiles").update({ active: false }).eq("id", userId); return true; }
+  return false;
+}
+async function removeFromAccount(db: any, acc: string, userId: string) {
+  await db.from("account_customers").delete().eq("account_id", acc).eq("user_id", userId);
+  const { data: pfs } = await db.from("portfolios").select("id").eq("account_id", acc);
+  const ids = (pfs || []).map((x: any) => x.id);
+  if (ids.length) await db.from("portfolio_customers").delete().eq("user_id", userId).in("portfolio_id", ids);
+  return await switchOffIfUnused(db, userId);
+}
+// a new login, or an existing customer login switched back on; staff emails can't be customers
+async function findOrMakeLogin(db: any, email: string, name: string) {
+  const { data: prof } = await db.from("profiles").select("id,role,active").eq("email", email).maybeSingle();
+  if (prof) {
+    if (prof.role !== "customer") return { error: "That email belongs to a Purgō staff login. Please use a different email for the customer login." };
+    if (!prof.active) await db.from("profiles").update({ active: true }).eq("id", prof.id);
+    return { id: prof.id as string, isNew: false };
+  }
+  const { data: created, error } = await db.auth.admin.createUser({ email, password: unguessable(), email_confirm: true,
+    user_metadata: { name: name || email.split("@")[0] }, app_metadata: { purgo_role: "customer" } });
+  if (error || !created?.user) return { error: error?.message || "Could not create the login." };
+  // the sign-up trigger already made it a customer; make sure, and set the name
+  await db.from("profiles").update({ role: "customer", ...(name ? { name } : {}) }).eq("id", created.user.id);
+  return { id: created.user.id as string, isNew: true };
+}
+const activeCount = async (db: any, acc: string) => {
+  const { data } = await db.from("account_customers").select("user_id, profiles(active)").eq("account_id", acc);
+  return { rows: data || [], n: (data || []).filter((l: any) => l.profiles?.active).length };
+};
+
+// what a customer may do: add or remove colleagues on their own account
+async function customerAction(db: any, uid: string, myName: string, action: string, body: any) {
+  const acc = await accountOf(db, body);
+  if (!acc) return reply({ error: "Unknown account." }, 400);
+  const { data: mine } = await db.from("account_customers").select("user_id").eq("account_id", acc).eq("user_id", uid).maybeSingle();
+  if (!mine) return reply({ error: "This account is not available to your login." }, 403);
+  const { data: ac } = await db.from("accounts").select("name").eq("id", acc).maybeSingle();
+  const alert = async (title: string) => { await db.from("notifications").insert({ kind: "portal_team", title, body: ac?.name || "", account_id: acc }); };
 
   if (action === "invite") {
     const email = String(body.email || "").trim().toLowerCase();
     const name = String(body.name || "").trim().slice(0, 80);
     if (!name) return reply({ error: "Add your colleague's name." }, 400);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return reply({ error: "Enter a valid email address." }, 400);
-    const { data: links } = await db.from("portfolio_customers").select("user_id, profiles(active)").eq("portfolio_id", pid);
-    if ((links || []).filter((l: any) => l.profiles?.active).length >= MAX_LOGINS) return reply({ error: `This account already has ${MAX_LOGINS} logins. Ask Purgō to add more, or remove someone first.` }, 400);
-    let { data: prof } = await db.from("profiles").select("id,role,active").eq("email", email).maybeSingle();
-    let isNew = false;
-    if (prof) {
-      if (prof.role !== "customer") return reply({ error: "That email can't be used for a customer login. Please use a different one." }, 400);
-      if ((links || []).some((l: any) => l.user_id === prof!.id) && prof.active) return reply({ error: "They can already sign in to this account." }, 400);
-      if (!prof.active) await db.from("profiles").update({ active: true }).eq("id", prof.id);
-    } else {
-      const { data: created, error } = await db.auth.admin.createUser({ email, password: unguessable(), email_confirm: true, user_metadata: { name }, app_metadata: { purgo_role: "customer" } });
-      if (error || !created?.user) return reply({ error: error?.message || "Could not create the login." }, 400);
-      prof = { id: created.user.id, role: "customer", active: true }; isNew = true;
-      await db.from("profiles").update({ role: "customer", name }).eq("id", prof.id);
-    }
-    const { error: le } = await db.from("portfolio_customers").upsert({ portfolio_id: pid, user_id: prof.id, added_by_name: `${myName} (customer)` }, { onConflict: "portfolio_id,user_id" });
+    const { rows, n } = await activeCount(db, acc);
+    if (n >= MAX_LOGINS) return reply({ error: `This account already has ${MAX_LOGINS} logins. Ask Purgō to add more, or remove someone first.` }, 400);
+    const L: any = await findOrMakeLogin(db, email, name);
+    if (L.error) return reply({ error: L.error.replace("a Purgō staff login", "a login that can't be used here") }, 400);
+    if (!L.isNew && rows.some((l: any) => l.user_id === L.id && l.profiles?.active)) return reply({ error: "They can already sign in to this account." }, 400);
+    const { error: le } = await db.from("account_customers").upsert({ account_id: acc, user_id: L.id, added_by_name: `${myName} (customer)` }, { onConflict: "account_id,user_id" });
     if (le) return reply({ error: le.message }, 400);
-    const r = await sendPortalEmail(db, { key: "portal_welcome", userId: prof.id, email, name, pid, invitedBy: myName, newLogin: isNew });
+    const r = await sendPortalEmail(db, { key: "portal_welcome", userId: L.id, email, name, acc, invitedBy: myName, newLogin: L.isNew });
     await alert(`${myName} added ${name} (${email}) to the customer portal`);
-    return reply({ ok: true, emailed: r.emailed, existing: !isNew, link: r.link });
+    return reply({ ok: true, emailed: r.emailed, existing: !L.isNew, link: r.link });
   }
 
   if (action === "removeColleague") {
@@ -136,11 +168,9 @@ async function customerAction(db: any, uid: string, myName: string, action: stri
     if (target === uid) return reply({ error: "You can't remove yourself. Ask a colleague or Purgō." }, 400);
     const { data: p } = await db.from("profiles").select("id,name,email,role").eq("id", target).maybeSingle();
     if (!p || p.role !== "customer") return reply({ error: "Unknown login." }, 400);
-    const { data: theirs } = await db.from("portfolio_customers").select("user_id").eq("portfolio_id", pid).eq("user_id", target).maybeSingle();
+    const { data: theirs } = await db.from("account_customers").select("user_id").eq("account_id", acc).eq("user_id", target).maybeSingle();
     if (!theirs) return reply({ error: "They don't have access to this account." }, 400);
-    await db.from("portfolio_customers").delete().eq("portfolio_id", pid).eq("user_id", target);
-    const { count } = await db.from("portfolio_customers").select("*", { count: "exact", head: true }).eq("user_id", target);
-    if (!count) await db.from("profiles").update({ active: false }).eq("id", target);
+    await removeFromAccount(db, acc, target);
     await alert(`${myName} removed ${p.name || p.email} from the customer portal`);
     return reply({ ok: true });
   }
@@ -172,10 +202,11 @@ Deno.serve(async (req) => {
       return data && data.role === "customer" ? data : null;
     };
 
+    const acc = await accountOf(db, body);
+    if (!acc) return reply({ error: "Unknown account." }, 400);
+
     if (action === "list") {
-      const pid = String(body.portfolioId || "");
-      if (!UUID.test(pid)) return reply({ error: "Unknown portfolio." }, 400);
-      const { data: links, error } = await db.from("portfolio_customers").select("user_id, created_at, added_by_name, profiles(email,name,active)").eq("portfolio_id", pid).order("created_at");
+      const { data: links, error } = await db.from("account_customers").select("user_id, created_at, added_by_name, profiles(email,name,active)").eq("account_id", acc).order("created_at");
       if (error) return reply({ error: error.message }, 400);
       const customers = [];
       for (const l of links || []) {
@@ -187,54 +218,32 @@ Deno.serve(async (req) => {
     }
 
     if (action === "create") {
-      const pid = String(body.portfolioId || "");
       const email = String(body.email || "").trim().toLowerCase();
       const name = String(body.name || "").trim().slice(0, 80);
-      if (!UUID.test(pid)) return reply({ error: "Unknown portfolio." }, 400);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return reply({ error: "Enter a valid email address." }, 400);
-      const { data: pf } = await db.from("portfolios").select("id").eq("id", pid).maybeSingle();
-      if (!pf) return reply({ error: "Unknown portfolio." }, 400);
-
-      let { data: prof } = await db.from("profiles").select("id,role,active").eq("email", email).maybeSingle();
-      let isNew = false;
-      if (prof) {
-        if (prof.role !== "customer") return reply({ error: "That email belongs to a Purgō staff account. Use a different email for the customer login." }, 400);
-        if (!prof.active) await db.from("profiles").update({ active: true }).eq("id", prof.id);
-      } else {
-        const { data: created, error } = await db.auth.admin.createUser({
-          email, password: unguessable(), email_confirm: true,
-          user_metadata: { name: name || email.split("@")[0] },
-          app_metadata: { purgo_role: "customer" },
-        });
-        if (error || !created?.user) return reply({ error: error?.message || "Could not create the login." }, 400);
-        prof = { id: created.user.id, role: "customer", active: true }; isNew = true;
-        // the sign-up trigger already made it a customer; make sure, and set the name
-        await db.from("profiles").update({ role: "customer", ...(name ? { name } : {}) }).eq("id", prof.id);
-      }
-      const { error: le } = await db.from("portfolio_customers").upsert({ portfolio_id: pid, user_id: prof.id, added_by_name: me.name }, { onConflict: "portfolio_id,user_id" });
+      const L: any = await findOrMakeLogin(db, email, name);
+      if (L.error) return reply({ error: L.error }, 400);
+      const { error: le } = await db.from("account_customers").upsert({ account_id: acc, user_id: L.id, added_by_name: me.name }, { onConflict: "account_id,user_id" });
       if (le) return reply({ error: le.message }, 400);
-      const r = await sendPortalEmail(db, { key: "portal_welcome", userId: prof.id, email, name, pid, invitedBy: me.name || (await getBusiness(db)).trading_name || "Purgō", newLogin: isNew });
-      return reply({ ok: true, userId: prof.id, existing: !isNew, emailed: r.emailed, link: r.link });
+      const r = await sendPortalEmail(db, { key: "portal_welcome", userId: L.id, email, name, acc, invitedBy: me.name || (await getBusiness(db)).trading_name || "Purgō", newLogin: L.isNew });
+      return reply({ ok: true, userId: L.id, existing: !L.isNew, emailed: r.emailed, link: r.link });
     }
 
     if (action === "reset") {
       const p = await customerProfile(String(body.userId || ""));
       if (!p) return reply({ error: "That is not a customer login." }, 400);
-      const pid = String(body.portfolioId || "");
-      if (!UUID.test(pid)) return reply({ error: "Unknown portfolio." }, 400);
+      const { data: on } = await db.from("account_customers").select("user_id").eq("account_id", acc).eq("user_id", p.id).maybeSingle();
+      if (!on) return reply({ error: "That login isn't on this account." }, 400);
       if (!p.active) await db.from("profiles").update({ active: true }).eq("id", p.id);
-      const r = await sendPortalEmail(db, { key: "portal_password", userId: p.id, email: p.email, name: p.name || "", pid, invitedBy: me.name || "", newLogin: false });
+      const r = await sendPortalEmail(db, { key: "portal_password", userId: p.id, email: p.email, name: p.name || "", acc, invitedBy: me.name || "", newLogin: false });
       return reply({ ok: true, emailed: r.emailed, link: r.link });
     }
 
     if (action === "remove") {
-      const pid = String(body.portfolioId || "");
       const p = await customerProfile(String(body.userId || ""));
-      if (!p || !UUID.test(pid)) return reply({ error: "That is not a customer login." }, 400);
-      await db.from("portfolio_customers").delete().eq("portfolio_id", pid).eq("user_id", p.id);
-      const { count } = await db.from("portfolio_customers").select("*", { count: "exact", head: true }).eq("user_id", p.id);
-      if (!count) await db.from("profiles").update({ active: false }).eq("id", p.id); // no portfolios left: switch the login off
-      return reply({ ok: true, switchedOff: !count });
+      if (!p) return reply({ error: "That is not a customer login." }, 400);
+      const off = await removeFromAccount(db, acc, p.id);
+      return reply({ ok: true, switchedOff: off });
     }
 
     return reply({ error: "Unknown action." }, 400);
