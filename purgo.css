@@ -768,3 +768,14 @@ small.fu-next.ok{color:var(--good)!important;font-weight:600}
 .web-row small{display:block;color:var(--muted)}
 .web-row.failed{border-color:#f0c4c4;background:#fdf5f5}
 @media (max-width:520px){.enq-dl{grid-template-columns:1fr}.enq-dl dt{margin-top:4px}}
+/* portfolio quote: customer accepts online */
+.pt-accept-cta{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-left:4px solid var(--brand)}
+.pt-acc-list{max-height:55vh;overflow:auto}
+.pt-acc-list .sec-row span small{display:block;color:var(--muted);font-size:.8rem}
+.pt-acc-sum{border-top:1px solid var(--line);padding-top:8px;margin-top:6px}
+.pt-acc-sum>div{display:flex;justify-content:space-between;padding:2px 0;font-variant-numeric:tabular-nums}
+.pt-acc-sum .g{font-weight:800;font-size:1.1rem;border-top:1px solid var(--line);margin-top:4px;padding-top:6px}
+.pt-acc-done{display:flex;flex-direction:column;gap:4px}
+.pt-acc-done>div{display:flex;justify-content:space-between;gap:10px;padding:6px 10px;border-radius:8px;background:#eef7ee}
+.pt-acc-done small{color:var(--muted);white-space:nowrap}
+.pf-acc-sites{display:block;color:var(--muted);font-size:.78rem;margin-top:2px}
