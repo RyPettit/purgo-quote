@@ -105,7 +105,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;margin-top:24px}
     else if(I.overdue) banner('warn', `This invoice was due on ${day(I.dueDate)}.`);
     $('due').textContent = gbp(I.due);
     $('dueLbl').textContent = I.paid > 0 ? 'Left to pay' : 'To pay';
-    $('dueTxt').textContent = `Invoice ${I.ref} · due by ${day(I.dueDate)}`;
+    $('dueTxt').textContent = `Invoice ${I.ref} · ${I.dueDate && I.issueDate && I.dueDate <= I.issueDate ? 'payment due on completion' : 'due by ' + day(I.dueDate)}`;
     $('cardRow').hidden = $('cardTxt').hidden = !I.canPayCard || justPaid;
     if(I.klarna){ $('payBtn').textContent = 'Pay by card or Klarna'; $('cardTxt').textContent = 'Secure payment by Stripe. Apple Pay, Google Pay and Klarna (spread the cost) work too.'; }
     if(I.bank){ $('bank').hidden = false; $('bankBody').innerHTML = I.bank; }
