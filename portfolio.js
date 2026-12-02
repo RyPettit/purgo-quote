@@ -148,7 +148,7 @@ const PORTFOLIO = (()=>{
     cur = p; sites = {}; (data||[]).forEach(s=>{ siteData(s); sites[s.id] = s; });
     try{ sessionStorage.setItem('pfCur', id); }catch(e){}
     await signAll();
-    tab = 'summary'; siteId = null; render();
+    tab = wantTab || 'summary'; wantTab = null; siteId = null; render();
   }
   async function signAll(force){
     const paths = [];
@@ -274,7 +274,7 @@ const PORTFOLIO = (()=>{
           return `<tr data-id="${s.id}" class="${!incl(s)?'off':''} ${parentOf(s)?'pf-sub':''}">
           <td class="r">${esc(refOf(s))}</td>
           <td>${im&&src(im)?`<img class="pf-th" src="${esc(src(im))}" alt="" loading="lazy">`:'<div class="pf-th"></div>'}</td>
-          <td><b>${esc(s.name||s.address)}</b>${s.name&&s.name!==s.address?`<small>${esc(s.address)}</small>`:''}<small>${esc(s.postcode||'')}${d.units?' · '+esc(d.units)+' units':''}</small></td>
+          <td><b>${esc(s.name||s.address)}</b>${s.accepted_at?' <span class="pf-b ok">Accepted</span>':''}${s.name&&s.name!==s.address?`<small>${esc(s.address)}</small>`:''}<small>${esc(s.postcode||'')}${d.units?' · '+esc(d.units)+' units':''}</small></td>
           <td>${esc(d.type)||'–'}${d.gutterType?`<small>${esc(d.gutterType)}</small>`:''}</td>
           <td class="r">${esc(d.storeys)||'–'}</td><td class="r"><b>${c.m?c.m.toFixed(0):'–'}</b></td><td class="r">${esc(d.downpipes)||'–'}</td>
           <td><div class="pf-badges">${acc.length?acc.map(a=>`<span class="pf-b ${a[0]==='mewp'||a[0]==='tower'?'bad':'warn'}">${esc(a[1].split(' –')[0].split(' /')[0].split(' (')[0])}</span>`).join(''):'<span class="pf-b ok">None noted</span>'}</div>${d.accessNotes?`<small>${esc(d.accessNotes.slice(0,70))}</small>`:''}</td>
@@ -1026,6 +1026,44 @@ const PORTFOLIO = (()=>{
     return data;
   }
   let custCache = null, lastLogin = null;
+  /* ---------- online acceptance (supabase/portfolio-accept.sql) ---------- */
+  const acceptedN = () => { const q = cur.customer_quote; return q && Array.isArray(q.items) ? q.items.filter(i=>sites[i.id] && sites[i.id].accepted_at).length : 0; };
+  async function loadAcceptances(){
+    const el = $('pfAccList'); if(!el) return;
+    const {data, error} = await sb.from('portfolio_acceptances').select('*').eq('portfolio_id', cur.id).order('created_at');
+    if(!$('pfAccList')) return;
+    if(error){ el.innerHTML = `<p class="note b">Could not load acceptances: ${esc(error.message)}</p>`; return; }
+    const nm = id => { const x = sites[id]; return x ? `${refOf(x)}. ${x.name||x.address}` : 'Removed property'; };
+    el.innerHTML = (data||[]).length ? `<div class="qlist">${data.map(a=>`<div class="qitem"><div class="m"><b>${a.site_ids.length} propert${a.site_ids.length===1?'y':'ies'} · ${gbp(+a.total)}${+a.vat?' inc VAT':''}</b>
+      <small>${fmtD(a.created_at)} · ${esc(a.accepted_by_name||'')}${a.by_staff?' (recorded by staff)':' online'}${+a.disc?` · ${gbp(+a.disc)} portfolio discount`:''}</small>
+      ${a.note?`<small>“${esc(a.note)}”</small>`:''}<small class="pf-acc-sites">${a.site_ids.map(nm).map(esc).join(' · ')}</small></div></div>`).join('')}</div>` : '';
+  }
+  function recordAcceptance(){
+    const q = cur.customer_quote; if(!q || !Array.isArray(q.items)) return;
+    const open = q.items.filter(i=>sites[i.id] && !sites[i.id].accepted_at);
+    if(!open.length){ flash('Every property on the quote is already accepted'); return; }
+    const dlg = document.createElement('dialog'); dlg.className = 'ac-dlg';
+    dlg.innerHTML = `<h2>Record an acceptance</h2><p class="hint">Tick the properties the customer accepted. Prices are the ones on the shared quote.</p>
+      <label class="ck" style="margin:6px 0"><input type="checkbox" data-all checked><b>All ${open.length} properties</b></label>
+      <div class="sec-pick" style="max-height:45vh;overflow:auto">${open.map(i=>`<label class="ck sec-row"><input type="checkbox" data-i="${esc(i.id)}" checked><span>${esc(i.ref)}. ${esc(i.name)}</span><b>${gbp(i.price)}</b></label>`).join('')}</div>
+      <label class="f" style="margin-top:10px">Note (optional)<input data-note placeholder="e.g. Sarah replied by email 2 Dec"></label>
+      <div class="vb-actions" style="margin-top:14px"><button class="btn" type="button" data-x>Cancel</button><button class="btn pri" type="button" data-ok>Record acceptance</button></div>`;
+    document.body.appendChild(dlg);
+    const boxes = [...dlg.querySelectorAll('[data-i]')];
+    dlg.querySelector('[data-all]').onchange = e=> boxes.forEach(b=>b.checked = e.target.checked);
+    const fin = ()=>{ dlg.close(); dlg.remove(); };
+    dlg.querySelector('[data-x]').onclick = fin;
+    dlg.querySelector('[data-ok]').onclick = async ()=>{
+      const ids = boxes.filter(b=>b.checked).map(b=>b.dataset.i); if(!ids.length){ flash('Tick at least one property'); return; }
+      const b = dlg.querySelector('[data-ok]'); b.disabled = true;
+      const {data, error} = await sb.rpc('portfolio_accept', {pid:cur.id, p_sites:ids, p_note:dlg.querySelector('[data-note]').value});
+      if(error){ b.disabled = false; flash('Not recorded: ' + error.message); return; }
+      const now = new Date().toISOString(); ids.forEach(id=>{ if(sites[id]){ sites[id].accepted_at = now; sites[id].accepted_by_name = ME.name; } });
+      cur.status = 'accepted'; fin(); render(); flash(`Recorded: ${data.accepted} propert${data.accepted===1?'y':'ies'}, ${gbp(data.total)}`);
+    };
+    dlg.addEventListener('cancel', e=>{ e.preventDefault(); fin(); });
+    dlg.showModal();
+  }
   function loginText(l){ return `Your Purgō customer login\n\nWebsite: ${location.origin}\nEmail: ${l.email}\nPassword: ${l.password}\n\nSign in to see progress, photos and reports for ${cur.client||cur.name}. You can change your password after signing in.`; }
   function savePortfolioFiles(){ queue('pf:'+cur.id, async ()=>{ const {error} = await sb.from('portfolios').update({files:cur.files}).eq('id', cur.id); if(error) throw error; }, 0); }
   function renderCustomer(box){
@@ -1059,14 +1097,25 @@ const PORTFOLIO = (()=>{
         <p class="hint">${q ? `Shared on ${fmtD(q.publishedAt)}${q.publishedBy?' by '+esc(q.publishedBy):''}. The customer sees that version until you share it again – later price changes don't reach them on their own.` : 'Not shared. When you share it, the customer sees the quote as it stands now (without the survey images).'}</p>
         <div class="pf-tools" style="margin-top:10px"><span style="flex:1"></span>${q?`<button class="btn" type="button" id="pfQUn">Stop sharing</button>`:''}<button class="btn pri" type="button" id="pfQPub">${q?'Share the current quote again':'Share the quote'}</button></div>
       </section>
+      <section class="card"><h2>Accepted by the customer</h2>
+        <p class="hint">${q && Array.isArray(q.items) ? `The customer can accept the whole quote or individual properties in their login, at the prices you shared. ${acceptedN()} of ${q.items.length} properties accepted so far.` : q ? 'The quote was shared before online acceptance existed. Press <b>Share the current quote again</b> so the customer can accept it online.' : 'Share the quote and the customer can accept all of it, or property by property, in their login.'}</p>
+        <div id="pfAccList"></div>
+        ${q && Array.isArray(q.items) ? `<div class="pf-tools" style="margin-top:10px"><span class="hint" style="flex:1;margin:0">Customer said yes by email or phone? Record it here.</span><button class="btn" type="button" id="pfAccRec">Record an acceptance</button></div>` : ''}
+      </section>
       <section class="card"><h2>Portfolio documents</h2>
         <p class="hint">For the whole portfolio – RAMS, insurance certificate, a summary report. Files for one property go on that property's page.</p>
         <div class="pf-files">${cur.files.map((f,ix)=>fileRow(f, `data-psh="${ix}"`, `data-prm="${ix}"`)).join('') || '<p class="hint" style="margin:0">None yet.</p>'}</div>
         <div class="pf-lenbar"><button class="btn sm" type="button" id="pfPAdd">+ Add document</button><input type="file" id="pfPFile" accept="application/pdf,image/*" multiple hidden></div>
       </section></div>`;
+    loadAcceptances();
+    if($('pfAccRec')) $('pfAccRec').onclick = recordAcceptance;
     $('pfPreview').onclick = ()=>{ if(typeof PORTAL==='undefined'){ flash('Customer view is not available'); return; } PORTAL.preview(cur.id); };
     $('pfQPub').onclick = async ()=>{
-      const rec = {html:quoteHTML({noPhotos:true}), publishedAt:new Date().toISOString(), publishedBy:ME.name};
+      // the priced properties go with it, so the customer can accept all or some of them online at these prices
+      const PT = portfolioTotals(), st = S();
+      const rec = {html:quoteHTML({noPhotos:true}), publishedAt:new Date().toISOString(), publishedBy:ME.name, ref:st.quoteRef||'',
+        items:PT.priced.map(x=>({id:x.id, ref:refOf(x), name:x.name||x.address||'', address:x.name && x.name!==x.address ? x.address||'' : '', postcode:x.postcode||'', price:Math.round(calc(x).price*100)/100})),
+        discPct:num(st.discPct), discMin:num(st.discMin), vatRate:st.vat ? R.vat : 0, freq:(FREQ[st.freq]||FREQ.once)[0], visits:PT.visits};
       const {error} = await sb.from('portfolios').update({customer_quote:rec}).eq('id', cur.id);
       if(error){ flash('Not shared: ' + error.message); return; }
       cur.customer_quote = rec; render(); flash('The customer can now see the quote');
@@ -1231,6 +1280,13 @@ const PORTFOLIO = (()=>{
     }).filter(r=>r.address);
   }
 
-  return {onShow, render, open:openPortfolio, reset:()=>{ cur = null; sites = {}; list = []; loaded = false; try{ sessionStorage.removeItem('pfCur'); }catch(e){} }};
+  // the bell: open a portfolio on its Customer access tab
+  let wantTab = null;
+  function openAt(id, t){
+    try{ sessionStorage.setItem('pfCur', id); }catch(e){}
+    if(cur && cur.id===id) tab = t || tab; else { cur = null; wantTab = t || null; }
+    show('portfolio');
+  }
+  return {onShow, render, open:openPortfolio, openAt, reset:()=>{ cur = null; sites = {}; list = []; loaded = false; try{ sessionStorage.removeItem('pfCur'); }catch(e){} }};
 })();
 if(typeof ME!=='undefined' && ME && !document.getElementById('view-portfolio').hidden) PORTFOLIO.onShow();

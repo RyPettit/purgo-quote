@@ -4,13 +4,15 @@
    function customer_portfolio(), which only returns what staff have
    chosen to share: job progress, ticked reports, photos and files, and
    the published quote. Staff can open the same view as a preview.
+   The customer can accept the quote online: all of it or property by property
+   (portfolio_accept(), supabase/portfolio-accept.sql).
    Uses from purgo.js: $, esc, sb, ME, ROLE, show, flash, isNetErr
    ===================================================================== */
 const PORTAL = (()=>{
   const BUCKET = 'portfolio-photos';
   const JOB = {'':['Not started yet','todo'], booked:['Booked','booked'], done:['Completed','done'], noaccess:["Couldn't access",'bad']};
   const COND = {light:'Light – routine debris', moderate:'Moderate – full in places', heavy:'Heavy – blocked / overflowing', veg:'Vegetation growing'};
-  let list = null, P = null, tab = 'overview', siteId = null, previewOf = null, filter = null, q = '';
+  let list = null, P = null, tab = 'overview', siteId = null, previewOf = null, filter = null, q = '', keepTab = false;
   const urls = {};
   const root = () => $('view-portal');
   const fmtD = v => { if(!v) return ''; const d = new Date(v); return isNaN(d) ? '' : d.toLocaleDateString('en-GB', {day:'numeric', month:'long', year:'numeric'}); };
@@ -52,7 +54,8 @@ const PORTAL = (()=>{
       }
       P.loadedAt = Date.now();
     }catch(e){ root().innerHTML = `<section class="card"><p class="note b">${isNetErr(e) ? 'No connection. Check your internet and try again.' : 'Could not open this: ' + esc(e.message||e)}</p></section>`; return; }
-    if(!previewOf){ tab = 'overview'; siteId = null; }
+    if(!previewOf && !keepTab){ tab = 'overview'; siteId = null; }
+    keepTab = false;
     render();
   }
 
@@ -88,6 +91,7 @@ const PORTAL = (()=>{
           <div><b>${done}</b><span>Completed</span></div><div><b>${n('booked')}</b><span>Booked</span></div>
           <div><b>${n('')}</b><span>Not started</span></div>${n('noaccess')?`<div class="bad"><b>${n('noaccess')}</b><span>Couldn't access</span></div>`:''}
         </div></section>
+      ${toAccept().length ? `<section class="card pt-accept-cta"><div><h3 style="margin:0">Your quote is ready to accept</h3><p class="hint" style="margin:4px 0 0">${toAccept().length} propert${toAccept().length===1?'y':'ies'} waiting. Accept them all, or just the ones you want.</p></div><button class="btn pri" type="button" id="ptGoQuote">View and accept</button></section>` : ''}
       <div class="pt-grid">
         <section class="card"><h3 style="margin-top:0">Recently completed</h3>${recent.length ? recent.map(siteLine).join('') : '<p class="hint">Nothing completed yet.</p>'}</section>
         <section class="card"><h3 style="margin-top:0">Coming up</h3>${next.length ? next.map(siteLine).join('') : '<p class="hint">No visits booked at the moment.</p>'}</section>
@@ -97,6 +101,7 @@ const PORTAL = (()=>{
       </div>
       ${previewOf ? '' : pwBox()}`;
     bindLines(box); bindPw();
+    const go = $('ptGoQuote'); if(go) go.onclick = ()=>{ tab = 'quote'; render(); window.scrollTo(0,0); };
   }
   function siteLine(s){
     const j = s.job || {}, st = JOB[js(s)] || JOB[''];
@@ -149,9 +154,62 @@ const PORTAL = (()=>{
     $('ptLb').onclick = ()=> $('ptLb').hidden = true;
   }
 
+  /* ---------- accepting the quote ---------- */
+  const items = () => P.quote && Array.isArray(P.quote.items) ? P.quote.items : [];
+  const acceptedMap = () => new Map((P.accepted||[]).map(a=>[a.id, a]));
+  const toAccept = () => { const m = acceptedMap(); return items().filter(i=>!m.has(i.id)); };
+  // same sums as the server: the portfolio discount applies once the accepted properties reach the minimum
+  function priceOf(pick){
+    const Q = P.quote, before = acceptedMap().size;
+    const sub = pick.reduce((t,i)=>t+(+i.price||0),0);
+    const disc = +Q.discPct>0 && pick.length && before+pick.length >= Math.max(1, +Q.discMin||0) ? Math.round(sub*Q.discPct)/100 : 0;
+    const vat = Math.round((sub-disc)*(+Q.vatRate||0))/100;
+    return {sub, disc, vat, total:Math.round((sub-disc+vat)*100)/100};
+  }
+  function acceptHTML(){
+    const all = items(); if(!all.length) return '';
+    const m = acceptedMap(), open = toAccept(), done = all.filter(i=>m.has(i.id)), Q = P.quote;
+    return `<section class="card pf-noprint pt-acc">
+      <h3 style="margin-top:0">${open.length ? 'Accept this quote' : 'Quote accepted – thank you'}</h3>
+      ${open.length ? `<p class="hint">Tick the properties you'd like us to do, then press Accept. You can accept the rest later.${+Q.discPct>0 ? ` The ${+Q.discPct}% portfolio discount applies when ${+Q.discMin||1} or more properties are accepted.` : ''}${Q.visits>1 ? ` Prices are per visit (${esc(Q.freq||'')}).` : ''}</p>
+        <label class="ck" style="margin:8px 0"><input type="checkbox" id="ptAccAll" checked><b>All ${open.length} propert${open.length===1?'y':'ies'}</b></label>
+        <div class="sec-pick pt-acc-list">${open.map(i=>`<label class="ck sec-row"><input type="checkbox" data-acc="${esc(i.id)}" checked><span>${esc(i.ref)}. ${esc(i.name)}${i.address||i.postcode?`<small>${esc([i.address, i.postcode].filter(Boolean).join(', '))}</small>`:''}</span><b>${gbp(+i.price||0)}</b></label>`).join('')}</div>
+        <div class="pt-acc-sum" id="ptAccSum"></div>
+        <label class="f" style="margin-top:10px">Anything we should know? (optional)<input id="ptAccNote" maxlength="500" placeholder="e.g. purchase order number, access arrangements"></label>
+        <div class="vb-actions" style="margin-top:12px">${previewOf ? '<span class="hint" style="margin:0">Preview: the customer presses Accept here.</span>' : ''}<button class="btn pri" type="button" id="ptAccGo" ${previewOf?'disabled':''}></button></div>` : ''}
+      ${done.length ? `<h4 class="pf-h4">${open.length ? 'Already accepted' : `All ${done.length} properties accepted`}</h4><div class="pt-acc-done">${done.map(i=>`<div><span>${esc(i.ref)}. ${esc(i.name)}</span><small>Accepted ${fmtD(m.get(i.id).at)}</small></div>`).join('')}</div>` : ''}
+    </section>`;
+  }
+  function bindAccept(){
+    const go = $('ptAccGo'); if(!go) return;
+    const open = toAccept(), boxes = [...root().querySelectorAll('[data-acc]')];
+    const picked = () => open.filter(i=>boxes.some(b=>b.checked && b.dataset.acc===i.id));
+    const upd = () => {
+      const pk = picked(), p = priceOf(pk), Q = P.quote;
+      $('ptAccAll').checked = pk.length===open.length; $('ptAccAll').indeterminate = pk.length>0 && pk.length<open.length;
+      $('ptAccSum').innerHTML = pk.length ? `<div><span>${pk.length} propert${pk.length===1?'y':'ies'}</span><b>${gbp(p.sub)}</b></div>
+        ${p.disc?`<div><span>Portfolio discount ${+Q.discPct}%</span><b>–${gbp(p.disc)}</b></div>`:''}${+Q.vatRate?`<div><span>VAT ${+Q.vatRate}%</span><b>${gbp(p.vat)}</b></div>`:''}
+        <div class="g"><span>Total${Q.visits>1?' per visit':''}</span><b>${gbp(p.total)}</b></div>` : '<p class="hint" style="margin:0">Tick at least one property.</p>';
+      go.disabled = !!previewOf || !pk.length;
+      go.textContent = pk.length===open.length ? `Accept all ${pk.length} propert${pk.length===1?'y':'ies'}` : `Accept ${pk.length} selected propert${pk.length===1?'y':'ies'}`;
+    };
+    $('ptAccAll').onchange = e=>{ boxes.forEach(b=>b.checked = e.target.checked); upd(); };
+    boxes.forEach(b=> b.onchange = upd); upd();
+    go.onclick = async ()=>{
+      const pk = picked(); if(!pk.length || previewOf) return;
+      const p = priceOf(pk);
+      if(!confirmInline('ptAcc', `Press again to accept ${pk.length} propert${pk.length===1?'y':'ies'} for ${gbp(p.total)}${P.quote.visits>1?' per visit':''}`)) return;
+      go.disabled = true;
+      const {data, error} = await sb.rpc('portfolio_accept', {pid:P.id, p_sites:pk.map(i=>i.id), p_note:$('ptAccNote').value});
+      if(error){ go.disabled = false; flash(isNetErr(error) ? 'No connection. Nothing was sent – please try again.' : 'Not accepted: ' + error.message); return; }
+      flash(`Thank you – ${data.accepted} propert${data.accepted===1?'y':'ies'} accepted. We'll be in touch to book the work.`);
+      keepTab = true; tab = 'quote'; open_(P.id);
+    };
+  }
   function renderQuote(box){
-    box.innerHTML = `<section class="card pf-noprint"><div class="pf-tools"><span class="hint" style="flex:1;margin:0">Shared with you on ${fmtD(P.quote.publishedAt)}.</span><button class="btn pri" type="button" id="ptPrint">Print / save PDF</button></div></section>
+    box.innerHTML = acceptHTML() + `<section class="card pf-noprint"><div class="pf-tools"><span class="hint" style="flex:1;margin:0">Shared with you on ${fmtD(P.quote.publishedAt)}.</span><button class="btn pri" type="button" id="ptPrint">Print / save PDF</button></div></section>
       <div class="pf-qdoc">${P.quote.html||''}</div>`;
+    bindAccept();
     $('ptPrint').onclick = ()=>{ document.body.classList.add('pf-printing'); setTimeout(()=>{ window.print(); setTimeout(()=>document.body.classList.remove('pf-printing'), 500); }, 50); };
   }
 
@@ -174,6 +232,7 @@ const PORTAL = (()=>{
     };
   }
 
+  const open_ = id => open(id);
   function preview(id){ previewOf = id; P = null; tab = 'overview'; siteId = null; show('portal'); }
   return {onShow, preview, reset:()=>{ list = null; P = null; previewOf = null; siteId = null; tab = 'overview'; filter = null; q = ''; }, isPreview:()=>!!previewOf};
 })();
