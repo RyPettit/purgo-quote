@@ -619,6 +619,11 @@ const JOBS = (()=>{
     const up = J.visits.filter(v=>v.status==='booked').sort((a,b)=>(a.date+(a.start_time||'')).localeCompare(b.date+(b.start_time||'')));
     const past = J.visits.filter(v=>v.status!=='booked');
     const jobName = id => { const j = J.jobs.find(x=>x.id===id); return j ? `${SVC_SHORT[j.service]}${j.line?' · '+j.line:''}` : ''; };
+    // a job that already has visits booked shows the next one, not "due", so it doesn't look like it still needs booking
+    const bookedOf = id => up.filter(v=>v.job_id===id);
+    const jobState = j => { if(j.status!=='active') return j.status==='paused'?'Paused':'Finished';
+      const b = bookedOf(j.id); if(!b.length) return dueText(j) + ' · not booked';
+      return `Booked ${fmtDay(b[0].date)}${b.length>1?` (+${b.length-1} more)`:''}`; };
     const vrow = v => `<div class="jb-v ${v.status}"><div class="jb-t">${fmtDay(v.date)}<small>${v.start_time?hm(v.start_time):''}</small></div>
       <div class="m">${calDot(v.calendar_id)}<b>${esc(jobName(v.job_id))}</b><small>${esc(calName(v.calendar_id))}${v.done_by_name&&v.status==='done'?' · done by '+esc(v.done_by_name):''}${v.notes?' · '+esc(v.notes):''}</small></div>
       <div class="v">${gbp(+v.price||0)}${+v.surcharge>0?`<small>incl. ${gbp(+v.surcharge)} first clean</small>`:''}${v.status!=='booked'?`<small class="pill ${v.status==='done'?'accepted':'declined'}">${VST[v.status]}</small>`:''}</div>
@@ -630,9 +635,9 @@ const JOBS = (()=>{
       <div class="qlist" style="margin-top:8px">
       ${acc.editing==='new' ? jobForm(d, acc.prefill || {}) : ''}
       ${J.jobs.map(j=> acc.editing===j.id ? jobForm(d, j) : `<div class="qitem jb-acj ${j.status}"><div class="m"><b>${esc(SVC[j.service])}${j.title?` <span class="hint">· ${esc(j.title)}</span>`:''}</b><small>JB-${j.job_no} · ${esc(where(j)||'no address')}</small>
-          <small>${freqLabel(j.frequency_weeks, j.monthly)}${j.round_id?' · '+esc((rounds.find(r=>r.id===j.round_id)||{}).name||'round'):''} · ${calDot(j.calendar_id)}${esc(calName(j.calendar_id))} · <b>${j.status==='active'?dueText(j):j.status==='paused'?'Paused':'Finished'}</b></small>${j.notes?`<small>Access: ${esc(j.notes)}</small>`:''}</div>
+          <small>${freqLabel(j.frequency_weeks, j.monthly)}${j.round_id?' · '+esc((rounds.find(r=>r.id===j.round_id)||{}).name||'round'):''} · ${calDot(j.calendar_id)}${esc(calName(j.calendar_id))} · <b class="${j.status==='active'&&!bookedOf(j.id).length&&(!j.next_due||j.next_due<=addDays(today(),horizon))?'jb-od':''}">${jobState(j)}</b></small>${j.notes?`<small>Access: ${esc(j.notes)}</small>`:''}</div>
           <div class="v">${gbp(+j.price||0)}${discText(j)?`<small>${esc(discText(j))}</small>`:''}${+j.first_surcharge>0?`<small>+ ${gbp(+j.first_surcharge)} first clean</small>`:''}</div>
-          <div class="qacts">${j.status==='active' ? `<button class="btn sm pri" type="button" data-jbook="${j.id}">Book</button>` : ''}<button class="btn sm" type="button" data-jedit="${j.id}">Edit</button></div>
+          <div class="qacts">${j.status==='active' ? `<button class="btn sm ${bookedOf(j.id).length?'':'pri'}" type="button" data-jbook="${j.id}">${bookedOf(j.id).length?'Book another':'Book'}</button>` : ''}<button class="btn sm" type="button" data-jedit="${j.id}">Edit</button></div>
           ${acc.bookFor===j.id ? `<div class="fields jb-move wide"><label class="f">Date<input type="date" id="jbDate" value="${j.next_due && j.next_due>today() ? j.next_due : addDays(today(),1)}"></label><label class="f">Time<input type="time" id="jbTime"></label><label class="f">Calendar<select id="jbCal">${calOpts(j.calendar_id || (defCal()||{}).id)}</select></label>
             <div class="vb-actions wide"><button class="btn sm" type="button" id="jbCancel">Cancel</button><button class="btn sm pri" type="button" id="jbGo">Book visit</button></div></div>` : ''}</div>`).join('')}
       ${!J.jobs.length && acc.editing!=='new' ? `<p class="hint">No jobs yet. Add their regular window clean or a one-off job here${d.quotes.some(q=>q.status==='accepted') ? ', or press Make job on an accepted quote' : ''}.</p>` : ''}
