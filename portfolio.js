@@ -195,12 +195,12 @@ const PORTFOLIO = (()=>{
   function renderList(){
     cur = null; sites = {};
     root().innerHTML = `
-    <div class="viewbar"><div><h2 class="vtitle">Portfolios</h2><p class="sub">One quote for many properties – block managers, letting agents, housing associations.</p></div>
+    <div class="viewbar"><div><h2 class="vtitle">Portfolios</h2><p class="sub">The properties a client manages, all in one place – block managers, letting agents, housing associations.</p></div>
       <div class="vb-actions"><button class="btn pri" type="button" id="pfNew">New portfolio</button></div></div>
     <section class="card" id="pfNewBox" hidden>
       <h2>New portfolio</h2>
       <div class="fields" style="margin-top:12px">
-        <label class="f wide">Name<input id="pfNewName" placeholder="e.g. Pure Block – gutter cleans"></label>
+        <label class="f wide">Name<input id="pfNewName" placeholder="e.g. Pure Block Management"></label>
         <label class="f wide">Client<input id="pfNewClient" placeholder="e.g. Pure Block Management"></label>
       </div>
       <div style="margin-top:12px;display:flex;gap:8px"><button class="btn pri" type="button" id="pfCreate">Create</button><button class="btn" type="button" id="pfCancel">Cancel</button></div>
