@@ -18,9 +18,10 @@ begin
     select id into target from visits where job_id = p_job and status = 'booked'
       order by date, start_time nulls last, created_at limit 1;
   end if;
-  update visits v set price = round(coalesce(v.price, j.price, 0) - v.surcharge + w.want, 2), surcharge = w.want
-  from jobs j, lateral (select case when v.id = target then fs else 0 end as want) w
-  where v.job_id = p_job and j.id = v.job_id and v.status <> 'done' and v.surcharge is distinct from w.want;
+  update visits v set price = round(coalesce(v.price, j.price, 0) - v.surcharge + (case when v.id = target then fs else 0 end), 2),
+    surcharge = case when v.id = target then fs else 0 end
+  from jobs j
+  where v.job_id = p_job and j.id = v.job_id and v.status <> 'done' and v.surcharge is distinct from (case when v.id = target then fs else 0 end);
 end $$;
 revoke execute on function public.job_first_surcharge(uuid) from public, anon, authenticated;
 
