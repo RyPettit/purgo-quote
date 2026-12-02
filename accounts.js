@@ -327,7 +327,7 @@ const ACCOUNTS = (()=>{
       <div class="qlist">${pfs.map(p=>`<div class="qitem"><div class="m"><b>${esc(p.name)}</b><small>${(p.portfolio_sites&&p.portfolio_sites[0]&&p.portfolio_sites[0].count)||0} properties · updated ${fmtD(p.updated_at)}</small></div><span class="hint" style="margin:0;font-size:.8rem">${p.shared ? 'Quote shared ' + fmtD(p.shared) : 'Quote not shared'}</span><div class="qacts"><button class="btn sm" type="button" data-pfopen="${p.id}">Open</button></div></div>`).join('')}
       ${!pfs.length && !pfForm ? '<p class="hint">No portfolios yet.</p>' : ''}</div>
       ${pfForm ? `<div class="fields ac-cform" style="padding-top:10px">
-        <label class="f wide">New portfolio name<input id="pfnName" placeholder="e.g. ${esc(detail.acc.name)} – gutter cleans"></label>
+        <label class="f wide">New portfolio name<input id="pfnName" placeholder="e.g. ${esc(detail.acc.name)}"></label>
         ${detail.freePortfolios.length ? `<label class="f wide">…or link an existing portfolio<select id="pfnLink"><option value="">—</option>${detail.freePortfolios.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>` : ''}
         <div class="vb-actions wide"><button class="btn sm" type="button" id="pfnCancel">Cancel</button><button class="btn sm pri" type="button" id="pfnSave">Add portfolio</button></div>
       </div>` : ''}

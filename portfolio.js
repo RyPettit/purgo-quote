@@ -246,7 +246,7 @@ const PORTFOLIO = (()=>{
     const th = (k,l,c='') => `<th class="${c}" ${k?`data-sort="${k}"`:''}>${l}${sortKey===k?(sortDir>0?' ▲':' ▼'):''}</th>`;
     box.innerHTML = `
     <div class="pf-stats">
-      <div class="stat"><span>Properties</span><b>${all.filter(x=>!isGroup(x)).length} <small>${P.inc.length} in quote</small></b></div>
+      <div class="stat"><span>Properties</span><b>${all.filter(x=>!isGroup(x)).length} <small>${P.priced.length} priced</small></b></div>
       <div class="stat"><span>Ready to quote</span><b>${counts.ready||0}</b></div>
       <div class="stat"><span>Site visits needed</span><b>${counts.visit||0}</b></div>
       <div class="stat"><span>Images reviewed</span><b>${rev.d} <small>of ${rev.t}</small></b></div>
