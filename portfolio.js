@@ -35,7 +35,7 @@ const PORTFOLIO = (()=>{
   const FREQ = {once:['One-off clean',1],annual:['Annual (1 visit / year)',1],biannual:['Twice yearly (spring & autumn)',2],quarterly:['Quarterly (4 visits / year)',4]};
   const DEF_SET = {quoteRef:'', freq:'once', crew:2, discPct:10, discMin:20, vat:true, rams:true, mewpDay:0, showPhotos:true, showAccess:true, onlyReviewed:false, intro:'', validDays:30, condHeavy:true};
 
-  let list = [], cur = null, sites = {}, tab = 'summary', siteId = null, loaded = false;
+  let list = [], cur = null, sites = {}, tab = 'summary', siteId = null, loaded = false, visits = [];
   let sortKey = 'ref', sortDir = 1, filterStatus = '', search = '', armed = 'site';
   const urls = {}; let urlsAt = 0;
   const pending = {}, chains = {};
@@ -146,6 +146,7 @@ const PORTFOLIO = (()=>{
     const {data, error} = await sb.from('portfolio_sites').select('*').eq('portfolio_id', id).order('ref');
     if(error){ flash('Could not load: ' + error.message); return; }
     cur = p; sites = {}; (data||[]).forEach(s=>{ siteData(s); sites[s.id] = s; });
+    { const v = await sb.from('portfolio_visits').select('*').eq('portfolio_id', id).order('done_on', {ascending:false}); visits = v.error ? [] : (v.data||[]); }
     try{ sessionStorage.setItem('pfCur', id); }catch(e){}
     await signAll();
     tab = wantTab || 'summary'; wantTab = null; siteId = null; render();
@@ -406,6 +407,7 @@ const PORTFOLIO = (()=>{
     if(ck.length) cols[0].querySelector('.card').insertAdjacentHTML('afterend', `<section class="card"><h3 style="margin-top:0">From the customer</h3>
       <dl class="enq-dl pf-cinfo">${ck.map(k=>`<dt>${esc(FLD[k])}</dt><dd>${esc(ci[k])}</dd>`).join('')}</dl>${ci.updated_at?`<p class="hint" style="margin:6px 0 0">Updated ${fmtD(ci.updated_at)}${ci.updated_by?' by '+esc(ci.updated_by):''} in their login.</p>`:''}</section>`);
     bindSite(s);
+    bindHistory(s);
     bindSubs(s);
     liveViews(s);
   }
@@ -495,7 +497,60 @@ const PORTFOLIO = (()=>{
       <h4 class="pf-h4">Reports &amp; files <small>PDF or image</small></h4>
       <div class="pf-files">${fl.map((f,ix)=>fileRow(f, `data-sharef="${ix}"`, `data-rmf="${ix}"`)).join('') || '<p class="hint" style="margin:0">None yet.</p>'}</div>
       <div class="pf-lenbar"><button class="btn sm" type="button" data-pick="file">+ Add file</button></div>
+      ${j.status==='done' || j.status==='noaccess' ? `<div class="pf-next"><div><b>Visit finished?</b><small>Save it to the work history (date, report, photos) and clear this job ready for the next visit.</small></div><button class="btn pri" type="button" id="pfNextVisit">Start next visit</button></div>` : ''}
+    </section>
+    ${historyCard(s)}`;
+  }
+  /* ---------- work history (supabase/portfolio-history.sql) ---------- */
+  const SVC_LABEL = {gutters:'Gutter clearance', windows:'Window cleaning', roof:'Roof cleaning', pressure:'Pressure washing'};
+  const svcLabel = () => SVC_LABEL[cur.service] || 'Gutter clearance';
+  function historyCard(s){
+    const mine = visits.filter(v=>v.site_id===s.id);
+    return `<section class="card pf-ng"><h3 style="margin-top:0">Work history <small class="hint">${mine.length} visit${mine.length===1?'':'s'}</small></h3>
+      ${mine.length ? `<div class="qlist">${mine.map(v=>`<div class="qitem pf-hv"><div class="m"><b>${v.done_on?fmtD(v.done_on):'No date'} · ${esc(v.services||'')}${v.status==='noaccess'?' · <span class="pf-b bad">Couldn\'t access</span>':''}</b>
+        <small>${esc(v.status==='noaccess' ? (v.reason||'') : (v.work||''))}</small><small>${(v.photos||[]).length} photo${(v.photos||[]).length===1?'':'s'} (${(v.photos||[]).filter(p=>p.share).length} shown) · ${v.report?'report shown':'no report shown'} · added by ${esc(v.created_by_name||'')}</small></div>
+        <div class="qacts"><label class="ck" title="Show this visit in the customer's work history"><input type="checkbox" data-vshare="${v.id}" ${v.shared?'checked':''}>Customer sees it</label>${ROLE==='admin'?`<button class="btn sm del" type="button" data-vdel="${v.id}">Delete</button>`:''}</div></div>`).join('')}</div>`
+        : '<p class="hint">Nothing yet. When a visit is finished, press <b>Start next visit</b> on the job above and it moves here.</p>'}
+      <details class="pf-addv"><summary>Add past or other work</summary>
+        <div class="fields" style="margin-top:8px"><label class="f">Date<input type="date" id="pvDate"></label><label class="f">Service<input id="pvSvc" list="pvSvcs" value="${esc(svcLabel())}"><datalist id="pvSvcs">${['Gutter clearance','Gutter repairs','Window cleaning','Fascia & soffit cleaning','Roof cleaning','Pressure washing','Soft washing'].map(x=>`<option>${x}</option>`).join('')}</datalist></label>
+          <label class="f wide">What was done (the customer sees this)<textarea id="pvWork" rows="2"></textarea></label></div>
+        <label class="ck" style="margin-top:8px"><input type="checkbox" id="pvShare" checked>Customer sees it</label>
+        <div class="vb-actions" style="margin-top:8px"><button class="btn sm pri" type="button" id="pvAdd">Add to history</button></div></details>
     </section>`;
+  }
+  function bindHistory(s){
+    const nv = $('pfNextVisit');
+    if(nv) nv.onclick = async ()=>{
+      if(!confirmInline('pfnv', 'Press again: this visit goes into the work history and the job is cleared for the next one')) return;
+      const j = s.data.job; nv.disabled = true;
+      const rec = {portfolio_id:cur.id, site_id:s.id, done_on:j.done || new Date().toISOString().slice(0,10), status:j.status==='noaccess'?'noaccess':'done', services:svcLabel(),
+        work:j.status==='noaccess' ? null : (j.report.work || WORK_DEFAULT), report:j.shareReport && j.status!=='noaccess' ? j.report : null, reason:j.status==='noaccess' ? (j.reason||null) : null,
+        photos:s.photos.job, shared:true, created_by_name:ME.name};
+      const {data, error} = await sb.from('portfolio_visits').insert(rec).select('*').single();
+      if(error){ nv.disabled = false; flash('Not saved: ' + error.message); return; }
+      visits.unshift(data);
+      s.data.job = {status:'', booked:'', done:'', reason:'', shareReport:false, report:{work:'', condition:'', issues:'', recommend:''}};
+      s.photos.job = []; saveSite(s, 0); render(); flash('Saved to the work history – ready for the next visit');
+    };
+    root().querySelectorAll('[data-vshare]').forEach(b=> b.onchange = async ()=>{
+      const {error} = await sb.from('portfolio_visits').update({shared:b.checked}).eq('id', b.dataset.vshare);
+      if(error){ flash('Not saved: ' + error.message); b.checked = !b.checked; return; }
+      const v = visits.find(x=>x.id===b.dataset.vshare); if(v) v.shared = b.checked; flash(b.checked ? 'The customer can see this visit' : 'Hidden from the customer');
+    });
+    root().querySelectorAll('[data-vdel]').forEach(b=> b.onclick = async ()=>{
+      if(!confirmInline('vd'+b.dataset.vdel, 'Press Delete again to remove this visit from the history')) return;
+      const {error} = await sb.from('portfolio_visits').delete().eq('id', b.dataset.vdel);
+      if(error){ flash('Not deleted: ' + error.message); return; }
+      visits = visits.filter(x=>x.id!==b.dataset.vdel); render();
+    });
+    const add = $('pvAdd'); if(add) add.onclick = async ()=>{
+      const d = $('pvDate').value, svc = $('pvSvc').value.trim(), work = $('pvWork').value.trim();
+      if(!d){ flash('Add the date of the work'); return; } if(!svc){ flash('Say which service'); return; }
+      add.disabled = true;
+      const {data, error} = await sb.from('portfolio_visits').insert({portfolio_id:cur.id, site_id:s.id, done_on:d, status:'done', services:svc, work:work||null, shared:$('pvShare').checked, created_by_name:ME.name}).select('*').single();
+      if(error){ add.disabled = false; flash('Not saved: ' + error.message); return; }
+      visits.push(data); visits.sort((a,b)=>String(b.done_on||'').localeCompare(String(a.done_on||''))); render(); flash('Added to the work history');
+    };
   }
   function priceBox(s, c){
     return `<h3 style="margin-top:0">Price for this property</h3>

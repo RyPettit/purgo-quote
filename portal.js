@@ -47,7 +47,7 @@ const PORTAL = (()=>{
       const {data, error} = await sb.rpc('customer_portfolio', {pid:id}); if(error) throw error;
       if(!data){ throw new Error('Not found'); }
       P = data; P.sites = P.sites || []; P.files = P.files || [];
-      const paths = [...P.files, ...P.sites.flatMap(s=>[...(s.photos||[]), ...(s.files||[])])].map(x=>x.path).filter(Boolean);
+      const paths = [...P.files, ...P.sites.flatMap(s=>[...(s.photos||[]), ...(s.files||[]), ...(s.history||[]).flatMap(v=>v.photos||[])])].map(x=>x.path).filter(Boolean);
       for(let i=0;i<paths.length;i+=100){
         const {data:sd} = await sb.storage.from(BUCKET).createSignedUrls(paths.slice(i,i+100), 60*60*6);
         (sd||[]).forEach(r=>{ if(r.signedUrl) urls[r.path] = r.signedUrl; });
@@ -64,7 +64,7 @@ const PORTAL = (()=>{
     if(Date.now() - P.loadedAt > 5*3600e3) return open(P.id);   // photo links last 6 hours
     const S = P.sites, n = k => S.filter(s=>js(s)===k).length;
     const done = n('done');
-    const tabs = [['overview','Overview'],['sites','Properties'],...(P.quote?[['quote','Quote']]:[])];
+    const tabs = [['overview','Overview'],['sites','Properties'],['history','Work history'],...(P.quote?[['quote','Quote']]:[])];
     root().innerHTML = `
       ${previewOf ? `<div class="pt-preview pf-noprint"><b>Preview</b> – this is exactly what the customer sees. <button class="btn sm" type="button" id="ptBackStaff">← Back to the portfolio</button></div>` : ''}
       <div class="viewbar pf-noprint"><div>${!previewOf && list && list.length>1 ? `<p class="hint" style="margin:0"><a href="#" id="ptAll">← All</a></p>` : ''}<h2 class="vtitle">${esc(P.name)}</h2><p class="sub">${esc(P.client||'')} · ${S.length} properties</p></div>
@@ -77,6 +77,7 @@ const PORTAL = (()=>{
     if(siteId) return renderSite(box);
     if(tab==='sites') return renderSites(box);
     if(tab==='quote' && P.quote) return renderQuote(box);
+    if(tab==='history') return renderHistory(box);
     renderOverview(box, done, n);
   }
 
@@ -164,6 +165,7 @@ const PORTAL = (()=>{
       </section>
       ${detailsHTML(s)}
       ${requestHTML(s)}
+      ${(()=>{ const h = historyOf(s); return h.length ? `<section class="card"><h3 style="margin-top:0">Work history</h3><div class="pt-hist">${h.map(e=>visitHTML(e)).join('')}</div></section>` : ''; })()}
       ${r ? `<section class="card"><h3 style="margin-top:0">Job report</h3>
         ${r.work?`<div class="pt-rep"><span>Work carried out</span><p>${esc(r.work)}</p></div>`:''}
         ${r.condition?`<div class="pt-rep"><span>Gutter condition found</span><p>${esc(COND[r.condition]||r.condition)}</p></div>`:''}
@@ -180,6 +182,33 @@ const PORTAL = (()=>{
     box.querySelectorAll('[data-full]').forEach(img=> img.onclick = ()=>{ const lb = $('ptLb'); lb.querySelector('img').src = img.src; lb.hidden = false; });
     $('ptLb').onclick = ()=> $('ptLb').hidden = true;
     bindDetails(s); bindRequest(s);
+  }
+
+  /* ---------- work history: past visits, plus the latest one if it's finished ---------- */
+  const SVCN = {gutters:'Gutter clearance', windows:'Window cleaning', roof:'Roof cleaning', pressure:'Pressure washing'};
+  function historyOf(s){
+    const h = (s.history||[]).slice();
+    if(['done','noaccess'].includes(js(s))) h.unshift({done:(s.job||{}).done, status:js(s), services:SVCN[P.service]||'Gutter clearance', work:s.report && s.report.work, report:s.report, reason:(s.job||{}).reason, photos:s.photos||[]});
+    return h.sort((a,b)=>String(b.done||'').localeCompare(String(a.done||'')));
+  }
+  function visitHTML(e, s){
+    const r = e.report || {}, ph = e.photos || [], bad = e.status==='noaccess';
+    const gal = (t, a) => a.length ? `<h4 class="pf-h4">${t}</h4><div class="pt-gal">${a.map(p=>`<figure><img src="${esc(src(p))}" data-full="${esc(p.path)}" alt="${esc(p.caption||t)}" loading="lazy">${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`).join('')}</div>` : '';
+    const body = bad ? `<p>${esc(e.reason||'We couldn\'t get access on this visit.')}</p>`
+      : `${e.work?`<div class="pt-rep"><span>Work carried out</span><p>${esc(e.work)}</p></div>`:''}${r.condition?`<div class="pt-rep"><span>Gutter condition found</span><p>${esc(COND[r.condition]||r.condition)}</p></div>`:''}${e.report?`<div class="pt-rep"><span>Defects / issues found</span><p>${r.issues?esc(r.issues):'None found.'}</p></div>`:''}${r.recommend?`<div class="pt-rep"><span>Recommendations</span><p>${esc(r.recommend)}</p></div>`:''}${gal('Before', ph.filter(p=>p.stage==='before'))}${gal('After', ph.filter(p=>(p.stage||'after')!=='before'))}`;
+    return `<details><summary><span><b>${e.done?fmtD(e.done):'Date not recorded'}</b>${s?`<small>${esc(rf(s))}. ${esc(s.name||s.address)}</small>`:''}<small>${esc(e.services||'')}${ph.length?` · ${ph.length} photo${ph.length===1?'':'s'}`:''}</small></span><span class="pt-st ${bad?'bad':'done'}">${bad?"Couldn't access":'Completed'}</span></summary>${body}</details>`;
+  }
+  let histSite = '';
+  function renderHistory(box){
+    const all = P.sites.flatMap(s=>historyOf(s).map(e=>({e, s}))).sort((a,b)=>String(b.e.done||'').localeCompare(String(a.e.done||'')));
+    const rows = histSite ? all.filter(x=>x.s.id===histSite) : all;
+    box.innerHTML = `<section class="card"><div class="pf-tools pf-noprint"><select id="ptHs"><option value="">All properties (${all.length} visits)</option>${P.sites.filter(s=>historyOf(s).length).map(s=>`<option value="${s.id}" ${histSite===s.id?'selected':''}>${esc(rf(s))}. ${esc(s.name||s.address)} (${historyOf(s).length})</option>`).join('')}</select><span style="flex:1"></span><button class="btn" type="button" id="ptHp">Print / save PDF</button></div>
+      ${rows.length ? `<div class="pt-hist" style="margin-top:10px">${rows.map(x=>visitHTML(x.e, x.s)).join('')}</div>` : '<p class="hint">No work recorded yet. Each visit appears here once it\'s done.</p>'}</section>
+      <div class="pf-lb" id="ptLb" hidden><img alt=""></div>`;
+    $('ptHs').onchange = e=>{ histSite = e.target.value; renderHistory(box); };
+    $('ptHp').onclick = ()=>{ box.querySelectorAll('details').forEach(d=>d.open = true); document.body.classList.add('pf-printing'); setTimeout(()=>{ window.print(); setTimeout(()=>document.body.classList.remove('pf-printing'), 500); }, 50); };
+    box.querySelectorAll('[data-full]').forEach(img=> img.onclick = ()=>{ const lb = $('ptLb'); lb.querySelector('img').src = img.src; lb.hidden = false; });
+    $('ptLb').onclick = ()=> $('ptLb').hidden = true;
   }
 
   /* ---------- the customer's property details (customer_update_site) ---------- */
