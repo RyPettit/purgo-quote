@@ -80,17 +80,32 @@ const PORTAL = (()=>{
     renderOverview(box, done, n);
   }
 
+  // where everything stands: quoted, waiting for a decision, accepted, booked, completed.
+  // "Up to date" = of the work they've asked for, how much is done (new work lowers it until it's done).
+  function stages(){
+    const S = P.sites, acc = acceptedMap(), quoted = items(), waiting = toAccept();
+    const instructed = S.filter(s=>acc.has(s.id) || ['booked','done','noaccess'].includes(js(s)));
+    const done = instructed.filter(s=>js(s)==='done');
+    const toBook = instructed.filter(s=>!['booked','done','noaccess'].includes(js(s)));
+    return {quoted, waiting, instructed, toBook, booked:S.filter(s=>js(s)==='booked'), done, noaccess:S.filter(s=>js(s)==='noaccess'),
+      pct: instructed.length ? Math.round(done.length/instructed.length*100) : null};
+  }
   function renderOverview(box, done, n){
-    const S = P.sites, pct = S.length ? Math.round(done/S.length*100) : 0;
+    const S = P.sites, G = stages(), pct = G.pct ?? 0;
     const recent = S.filter(s=>js(s)==='done').sort((a,b)=>String(b.job.done||'').localeCompare(String(a.job.done||''))).slice(0,6);
     const next = S.filter(s=>js(s)==='booked').sort((a,b)=>String(a.job.booked||'9').localeCompare(String(b.job.booked||'9'))).slice(0,6);
     const issues = S.filter(s=>s.report && s.report.issues);
     box.innerHTML = `
-      <section class="card pt-hero"><div class="pt-ring" style="--p:${pct}"><b>${pct}%</b><span>complete</span></div>
+      <section class="card pt-hero"><div class="pt-ring" style="--p:${pct}" title="Of the work you've asked us to do, how much is complete"><b>${G.pct===null?'–':pct+'%'}</b><span>up to date</span></div>
         <div class="pt-counts">
-          <div><b>${done}</b><span>Completed</span></div><div><b>${n('booked')}</b><span>Booked</span></div>
-          <div><b>${n('')}</b><span>Not started</span></div>${n('noaccess')?`<div class="bad"><b>${n('noaccess')}</b><span>Couldn't access</span></div>`:''}
-        </div></section>
+          ${G.quoted.length ? `<button type="button" class="pt-cnt" data-go="quote"><b>${G.quoted.length}</b><span>Quoted</span></button>
+          <button type="button" class="pt-cnt ${G.waiting.length?'warn':''}" data-go="quote"><b>${G.waiting.length}</b><span>Outstanding quotes</span></button>` : ''}
+          <button type="button" class="pt-cnt" data-go="${G.toBook.length?'quote':''}"><b>${G.instructed.length}</b><span>Accepted jobs</span></button>
+          <button type="button" class="pt-cnt" data-f="booked"><b>${G.booked.length}</b><span>Booked</span></button>
+          <button type="button" class="pt-cnt good" data-f="done"><b>${G.done.length}</b><span>Completed</span></button>
+          ${G.noaccess.length?`<button type="button" class="pt-cnt bad" data-f="noaccess"><b>${G.noaccess.length}</b><span>Couldn't access</span></button>`:''}
+        </div>
+        <p class="hint pt-hero-note">${G.pct===null ? 'Once you accept work, this shows how much of it we\'ve completed.' : `${G.done.length} of ${G.instructed.length} accepted job${G.instructed.length===1?'':'s'} completed${G.toBook.length?` · ${G.toBook.length} waiting to be booked`:''}. New work you accept is added here.`}</p></section>
       ${toAccept().length ? `<section class="card pt-accept-cta"><div><h3 style="margin:0">Your quote is ready to accept</h3><p class="hint" style="margin:4px 0 0">${toAccept().length} propert${toAccept().length===1?'y':'ies'} waiting. Accept them all, or just the ones you want.</p></div><button class="btn pri" type="button" id="ptGoQuote">View and accept</button></section>` : ''}
       <div class="pt-grid">
         <section class="card"><h3 style="margin-top:0">Recently completed</h3>${recent.length ? recent.map(siteLine).join('') : '<p class="hint">Nothing completed yet.</p>'}</section>
@@ -102,6 +117,9 @@ const PORTAL = (()=>{
       ${previewOf ? '' : pwBox()}`;
     bindLines(box); bindPw();
     const go = $('ptGoQuote'); if(go) go.onclick = ()=>{ tab = 'quote'; render(); window.scrollTo(0,0); };
+    box.querySelectorAll('.pt-cnt').forEach(b=> b.onclick = ()=>{
+      if(b.dataset.f){ filter = b.dataset.f; tab = 'sites'; } else if(b.dataset.go){ tab = b.dataset.go; } else return;
+      siteId = null; render(); window.scrollTo(0,0); });
   }
   function siteLine(s){
     const j = s.job || {}, st = JOB[js(s)] || JOB[''];
