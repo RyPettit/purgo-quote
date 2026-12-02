@@ -280,7 +280,6 @@ const ACCOUNTS = (()=>{
           <label class="f">Billing address<input data-af="billing_line" value="${esc(a.billing_line||'')}"></label>
           <label class="f">Postcode<input data-af="billing_postcode" value="${esc(a.billing_postcode||'')}"></label>
           <label class="f">How they found us<input data-af="source" value="${esc(a.source||'')}"></label>
-          <label class="f">Squeegee ref<input data-af="squeegee_ref" value="${esc(a.squeegee_ref||'')}" placeholder="while we use both"></label>
           <label class="f wide">Tags<input data-af="tags" value="${esc((a.tags||[]).join(', '))}" placeholder="e.g. window round, monthly, VIP"></label>
           <label class="f">Reminders by<select data-af="remind_by">${Object.entries(REMIND).map(([k,v])=>`<option value="${k}" ${remindOf(a)===k?'selected':''}>${v}</option>`).join('')}</select></label>
           <label class="f wide">Notes<textarea data-af="notes" rows="3" placeholder="Gate code, parking, preferences…">${esc(a.notes||'')}</textarea></label>
@@ -363,11 +362,8 @@ const ACCOUNTS = (()=>{
   /* ---------- Invoices (invoices.js) ---------- */
   function tabInvoices(){
     if(typeof INVOICES!=='undefined') return detail.invoiceData && detail.invoiceData.error ? `<section class="card"><p class="note b">Could not load invoices: ${esc(detail.invoiceData.error)}</p></section>` : INVOICES.accountHTML(detail);
-    const a = detail.acc;
     return `<section class="card"><h2>Invoices</h2>
-      <p class="hint" style="margin-top:8px">Invoicing is the next part of the Portal. Until then invoices and payments stay in Squeegee${a.squeegee_ref ? ` (this customer is <b>${esc(a.squeegee_ref)}</b> there)` : ''}.</p>
-      <p class="hint">When it's built, accepted quotes will turn into invoices here with one press, and each invoice will show whether it has been paid.</p>
-      ${a.squeegee_ref ? '' : `<p class="hint">Tip: add their Squeegee customer reference on the Overview tab so the two are easy to match up while we switch over.</p>`}
+      <p class="hint" style="margin-top:8px">Invoices couldn't be loaded. Refresh the page to try again.</p>
     </section>`;
   }
 
