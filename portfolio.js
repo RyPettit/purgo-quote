@@ -402,6 +402,9 @@ const PORTFOLIO = (()=>{
     const cols = box.querySelectorAll('.pf-grid > .col');
     if(isGroup(s)){ box.querySelectorAll('.pf-ng, .pf-job, #pfPrice').forEach(e=>e.remove()); cols[1].insertAdjacentHTML('afterbegin', subCard(s)); }
     else cols[0].insertAdjacentHTML('beforeend', subCard(s));
+    const ci = s.customer_info || {}, ck = ['site_contact','site_phone','units','access','notes'].filter(k=>ci[k]);
+    if(ck.length) cols[0].querySelector('.card').insertAdjacentHTML('afterend', `<section class="card"><h3 style="margin-top:0">From the customer</h3>
+      <dl class="enq-dl pf-cinfo">${ck.map(k=>`<dt>${esc(FLD[k])}</dt><dd>${esc(ci[k])}</dd>`).join('')}</dl>${ci.updated_at?`<p class="hint" style="margin:6px 0 0">Updated ${fmtD(ci.updated_at)}${ci.updated_by?' by '+esc(ci.updated_by):''} in their login.</p>`:''}</section>`);
     bindSite(s);
     bindSubs(s);
     liveViews(s);
@@ -1038,6 +1041,42 @@ const PORTFOLIO = (()=>{
       <small>${fmtD(a.created_at)} · ${esc(a.accepted_by_name||'')}${a.by_staff?' (recorded by staff)':' online'}${+a.disc?` · ${gbp(+a.disc)} portfolio discount`:''}</small>
       ${a.note?`<small>“${esc(a.note)}”</small>`:''}<small class="pf-acc-sites">${a.site_ids.map(nm).map(esc).join(' · ')}</small></div></div>`).join('')}</div>` : '';
   }
+  /* ---------- what the customer asked for / changed (supabase/portfolio-customer-edits.sql) ---------- */
+  const RQS = {open:'Waiting for a price', quoted:'Quoted', closed:'Closed'};
+  const siteName = id => { const x = sites[id]; return x ? `${refOf(x)}. ${x.name||x.address}` : 'Property'; };
+  const atTime = v => { const d = new Date(v); return `${fmtD(v)} ${d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}`; };
+  function reqRow(q){
+    return `<div class="pf-req ${q.status}"><div><b>${esc(siteName(q.site_id))}</b><small>${esc(q.services.join(', '))}${q.timing?' · '+esc(q.timing):''}</small>
+      ${q.details?`<small>“${esc(q.details)}”</small>`:''}<small>${esc(q.requested_by_name||'')} · ${atTime(q.created_at)} · <b>${RQS[q.status]||q.status}</b>${q.closed_by_name?' by '+esc(q.closed_by_name):''}</small>
+      ${q.staff_note?`<small>Reply shown to the customer: ${esc(q.staff_note)}</small>`:''}</div>
+      <div class="acts">${q.status==='open' ? `<button class="btn sm" type="button" data-rqgo="${q.site_id}">Open property</button><button class="btn sm pri" type="button" data-rq="${q.id}" data-to="quoted">Mark quoted</button><button class="btn sm" type="button" data-rq="${q.id}" data-to="closed">Close</button>` : `<button class="btn sm" type="button" data-rq="${q.id}" data-to="open">Reopen</button>`}</div></div>`;
+  }
+  async function loadRequests(){
+    const {data, error} = await sb.from('portfolio_requests').select('*').eq('portfolio_id', cur.id).order('created_at', {ascending:false}).limit(100);
+    const el = $('pfReqList'); if(!el) return;
+    if(error){ el.innerHTML = `<p class="note b">Could not load requests: ${esc(error.message)}</p>`; return; }
+    const rows = data || [];
+    el.innerHTML = rows.length ? `<div class="qlist">${rows.map(reqRow).join('')}</div>` : '<p class="hint" style="margin:0">None yet.</p>';
+    el.querySelectorAll('[data-rqgo]').forEach(b=> b.onclick = ()=>{ siteId = b.dataset.rqgo; tab = 'site'; render(); window.scrollTo(0,0); });
+    el.querySelectorAll('[data-rq]').forEach(b=> b.onclick = async ()=>{
+      const to = b.dataset.to, note = to==='open' ? null : prompt(to==='quoted' ? 'A short reply the customer will see (optional), e.g. "Added to your quote – £85"' : 'Why is it closed? The customer will see this (optional)', '');
+      if(to!=='open' && note===null) return;   // cancelled
+      const upd = {status:to, closed_at: to==='open' ? null : new Date().toISOString(), closed_by_name: to==='open' ? null : ME.name};
+      if(note!==null) upd.staff_note = note.trim() || null;
+      const {error} = await sb.from('portfolio_requests').update(upd).eq('id', b.dataset.rq);
+      if(error){ flash('Not saved: ' + error.message); return; }
+      flash(to==='quoted' ? 'Marked as quoted' : to==='closed' ? 'Request closed' : 'Request reopened'); loadRequests();
+    });
+  }
+  const FLD = {name:'Name', address:'Address', postcode:'Postcode', site_contact:'Site contact', site_phone:'Site contact phone', access:'Access', units:'Flats / units', notes:'Notes'};
+  async function loadChanges(){
+    const {data, error} = await sb.from('portfolio_site_changes').select('*').eq('portfolio_id', cur.id).order('created_at', {ascending:false}).limit(50);
+    const el = $('pfChgList'); if(!el) return;
+    if(error){ el.innerHTML = `<p class="note b">Could not load changes: ${esc(error.message)}</p>`; return; }
+    el.innerHTML = (data||[]).length ? `<div class="qlist">${data.map(c=>`<div class="qitem"><div class="m"><b>${esc(siteName(c.site_id))} · ${esc(FLD[c.field]||c.field)}</b>
+      <small>${c.old_value?`<s>${esc(c.old_value)}</s> → `:''}${c.new_value?esc(c.new_value):'<i>removed</i>'}</small><small>${esc(c.by_name||'')} · ${atTime(c.created_at)}</small></div></div>`).join('')}</div>`
+      : '<p class="hint" style="margin:0">No changes yet.</p>';
+  }
   async function loadActivity(){
     const {data, error} = await sb.rpc('portfolio_activity', {pid:cur.id});
     const el = $('pfActList'); if(!el) return;
@@ -1117,6 +1156,14 @@ const PORTFOLIO = (()=>{
         <div id="pfAccList"></div>
         ${q && Array.isArray(q.items) ? `<div class="pf-tools" style="margin-top:10px"><span class="hint" style="flex:1;margin:0">Customer said yes by email or phone? Record it here.</span><button class="btn" type="button" id="pfAccRec">Record an acceptance</button></div>` : ''}
       </section>
+      <section class="card"><h2>Quote requests</h2>
+        <p class="hint">Work the customer has asked you to price from their login. Price it on the property, share the quote again, then mark the request Quoted.</p>
+        <div id="pfReqList"><p class="hint">Loading…</p></div>
+      </section>
+      <section class="card"><h2>Changes made by the customer</h2>
+        <p class="hint">Property details the customer has updated. Names and addresses change straight away; check anything that affects the price.</p>
+        <div id="pfChgList"><p class="hint">Loading…</p></div>
+      </section>
       <section class="card"><h2>Customer activity</h2>
         <p class="hint">When their logins open the portal and look at the quote. Your previews aren't counted.</p>
         <div id="pfActList"><p class="hint">Loading…</p></div>
@@ -1126,7 +1173,7 @@ const PORTFOLIO = (()=>{
         <div class="pf-files">${cur.files.map((f,ix)=>fileRow(f, `data-psh="${ix}"`, `data-prm="${ix}"`)).join('') || '<p class="hint" style="margin:0">None yet.</p>'}</div>
         <div class="pf-lenbar"><button class="btn sm" type="button" id="pfPAdd">+ Add document</button><input type="file" id="pfPFile" accept="application/pdf,image/*" multiple hidden></div>
       </section></div>`;
-    loadAcceptances(); loadActivity();
+    loadAcceptances(); loadActivity(); loadRequests(); loadChanges();
     if($('pfAccRec')) $('pfAccRec').onclick = recordAcceptance;
     $('pfPreview').onclick = ()=>{ if(typeof PORTAL==='undefined'){ flash('Customer view is not available'); return; } PORTAL.preview(cur.id); };
     $('pfQPub').onclick = async ()=>{

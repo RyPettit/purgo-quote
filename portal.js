@@ -90,7 +90,8 @@ const PORTAL = (()=>{
     const instructed = S.filter(s=>isInstructed(s, acc));
     const done = instructed.filter(s=>js(s)==='done');
     const toBook = instructed.filter(s=>!['booked','done','noaccess'].includes(js(s)));
-    return {toQuote, quoted, instructed, toBook, booked:S.filter(s=>js(s)==='booked'), done, noaccess:S.filter(s=>js(s)==='noaccess'),
+    const openReq = (P.requests||[]).filter(q=>q.status==='open');
+    return {toQuote, openReq, quoted, instructed, toBook, booked:S.filter(s=>js(s)==='booked'), done, noaccess:S.filter(s=>js(s)==='noaccess'),
       pct: instructed.length ? Math.round(done.length/instructed.length*100) : null};
   }
   function renderOverview(box, done, n){
@@ -101,7 +102,7 @@ const PORTAL = (()=>{
     box.innerHTML = `
       <section class="card pt-hero"><div class="pt-ring" style="--p:${pct}" title="Of the work you've asked us to do, how much is complete"><b>${G.pct===null?'–':pct+'%'}</b><span>up to date</span></div>
         <div class="pt-counts">
-          <button type="button" class="pt-cnt" data-f="toquote"><b>${G.toQuote.length}</b><span>Outstanding quotes</span></button>
+          <button type="button" class="pt-cnt" data-f="toquote"><b>${G.toQuote.length + G.openReq.length}</b><span>Outstanding quotes</span></button>
           <button type="button" class="pt-cnt ${G.quoted.length?'warn':''}" data-go="${G.quoted.length?'quote':''}"><b>${G.quoted.length}</b><span>Quoted, to accept</span></button>
           <button type="button" class="pt-cnt" data-go="${G.toBook.length?'quote':''}"><b>${G.instructed.length}</b><span>Accepted jobs</span></button>
           <button type="button" class="pt-cnt" data-f="booked"><b>${G.booked.length}</b><span>Booked</span></button>
@@ -111,6 +112,7 @@ const PORTAL = (()=>{
         <p class="hint pt-hero-note">${G.pct===null ? 'Once you accept work, this shows how much of it we\'ve completed.' : `${G.done.length} of ${G.instructed.length} accepted job${G.instructed.length===1?'':'s'} completed${G.toBook.length?` · ${G.toBook.length} waiting to be booked`:''}. New work you accept is added here.`}</p></section>
       ${toAccept().length ? `<section class="card pt-accept-cta"><div><h3 style="margin:0">Your quote is ready to accept</h3><p class="hint" style="margin:4px 0 0">${toAccept().length} propert${toAccept().length===1?'y':'ies'} waiting. Accept them all, or just the ones you want.</p></div><button class="btn pri" type="button" id="ptGoQuote">View and accept</button></section>` : ''}
       <div class="pt-grid">
+        ${G.openReq.length ? `<section class="card"><h3 style="margin-top:0">Your quote requests</h3>${G.openReq.map(q=>{ const st = P.sites.find(x=>x.id===q.site); return `<a href="#" class="pt-line" data-site="${esc(q.site||'')}"><b>${st?esc(rf(st))+'. '+esc(st.name||st.address):'Property'}</b><small>${esc(q.services.join(', '))} · asked ${fmtD(q.at)}</small></a>`; }).join('')}<p class="hint">We'll add the prices to your quote.</p></section>` : ''}
         <section class="card"><h3 style="margin-top:0">Recently completed</h3>${recent.length ? recent.map(siteLine).join('') : '<p class="hint">Nothing completed yet.</p>'}</section>
         <section class="card"><h3 style="margin-top:0">Coming up</h3>${next.length ? next.map(siteLine).join('') : '<p class="hint">No visits booked at the moment.</p>'}</section>
         ${n('noaccess') ? `<section class="card"><h3 style="margin-top:0">Couldn't access</h3>${S.filter(s=>js(s)==='noaccess').map(siteLine).join('')}<p class="hint">We'll be in touch to arrange access for these.</p></section>` : ''}
@@ -160,6 +162,8 @@ const PORTAL = (()=>{
         <div class="pt-status"><span class="pt-st big ${st[1]}">${st[0]}</span>
           ${js(s)==='done'&&j.done?`<span>Completed ${fmtD(j.done)}</span>`:''}${js(s)==='booked'?`<span>${j.booked?'Booked for '+fmtD(j.booked):'Date to be confirmed'}</span>`:''}${js(s)==='noaccess'&&j.reason?`<span>${esc(j.reason)}</span>`:''}</div>
       </section>
+      ${detailsHTML(s)}
+      ${requestHTML(s)}
       ${r ? `<section class="card"><h3 style="margin-top:0">Job report</h3>
         ${r.work?`<div class="pt-rep"><span>Work carried out</span><p>${esc(r.work)}</p></div>`:''}
         ${r.condition?`<div class="pt-rep"><span>Gutter condition found</span><p>${esc(COND[r.condition]||r.condition)}</p></div>`:''}
@@ -175,6 +179,69 @@ const PORTAL = (()=>{
     $('ptNext').onclick = ()=>{ siteId = S[i+1].id; render(); window.scrollTo(0,0); };
     box.querySelectorAll('[data-full]').forEach(img=> img.onclick = ()=>{ const lb = $('ptLb'); lb.querySelector('img').src = img.src; lb.hidden = false; });
     $('ptLb').onclick = ()=> $('ptLb').hidden = true;
+    bindDetails(s); bindRequest(s);
+  }
+
+  /* ---------- the customer's property details (customer_update_site) ---------- */
+  let editing = null, asking = null;
+  const SERVICES = ['Window cleaning','Gutter clearing','Gutter repairs','Fascia & soffit cleaning','Roof cleaning & moss removal','Driveway / path / patio cleaning','Render & cladding soft wash','Something else'];
+  const TIMING = ['As soon as possible','Within the next month','In the next 3 months','Just a price for now'];
+  const RQ = {open:['Requested','booked'], quoted:['Quoted','done'], closed:['Closed','todo']};
+  const FIELDS = [['name','Name'],['address','Address'],['postcode','Postcode'],['site_contact','Site contact'],['site_phone','Site contact phone'],['units','Flats / units'],['access','Access (gate codes, keys, parking)'],['notes','Anything else we should know']];
+  const val = (s, k) => ['name','address','postcode'].includes(k) ? (s[k]||'') : k==='units' ? ((s.info||{}).units || s.units || '') : ((s.info||{})[k]||'');
+  function detailsHTML(s){
+    if(editing===s.id) return `<section class="card pf-noprint"><h3 style="margin-top:0">Edit property details</h3>
+      <div class="fields">${FIELDS.map(([k,l])=> k==='notes' || k==='access' ? `<label class="f wide">${l}<textarea data-pd="${k}" rows="2" maxlength="1000">${esc(val(s,k))}</textarea></label>`
+        : `<label class="f ${k==='address'||k==='name'?'wide':''}">${l}<input data-pd="${k}" value="${esc(val(s,k))}" maxlength="${k==='postcode'?10:200}" ${k==='site_phone'?'inputmode="tel"':''}></label>`).join('')}</div>
+      <div class="vb-actions" style="margin-top:12px"><button class="btn" type="button" id="pdCancel">Cancel</button><button class="btn pri" type="button" id="pdSave" ${previewOf?'disabled':''}>Save changes</button></div>
+      ${previewOf?'<p class="hint">Preview: the customer saves changes here.</p>':''}</section>`;
+    const rows = [['Name', s.name], ['Address', [s.address, s.postcode].filter(Boolean).join(', ')], ['Property type', s.type], ['Storeys', s.storeys], ['Flats / units', val(s,'units')],
+      ['Site contact', [val(s,'site_contact'), val(s,'site_phone')].filter(Boolean).join(' · ')], ['Access', val(s,'access')], ['Notes', val(s,'notes')]].filter(x=>x[1]);
+    return `<section class="card"><div class="svc-head"><h3 style="margin:0">Property details</h3><button class="btn sm pf-noprint" type="button" id="pdEdit">Edit details</button></div>
+      <dl class="enq-dl" style="margin-top:10px">${rows.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+      ${(s.info||{}).updated_at ? `<p class="hint" style="margin:6px 0 0">Last updated ${fmtD(s.info.updated_at)}${s.info.updated_by?' by '+esc(s.info.updated_by):''}</p>` : '<p class="hint" style="margin:6px 0 0">Something out of date? Press Edit details and we\'ll be told.</p>'}</section>`;
+  }
+  function bindDetails(s){
+    const e = $('pdEdit'); if(e) e.onclick = ()=>{ editing = s.id; asking = null; render(); };
+    const c = $('pdCancel'); if(c) c.onclick = ()=>{ editing = null; render(); };
+    const sv = $('pdSave'); if(!sv) return;
+    sv.onclick = async ()=>{
+      const p = {}; root().querySelectorAll('[data-pd]').forEach(x=>{ p[x.dataset.pd] = x.value; });
+      if(!String(p.address||'').trim()){ flash('Please keep the address'); return; }
+      sv.disabled = true;
+      const {data, error} = await sb.rpc('customer_update_site', {p_site:s.id, p});
+      if(error){ sv.disabled = false; flash(isNetErr(error) ? 'No connection. Nothing was saved – please try again.' : 'Not saved: ' + error.message); return; }
+      editing = null; flash(data && data.changed ? 'Saved – thank you, we\'ve been told about the changes' : 'Nothing changed');
+      keepTab = true; const id = s.id; await open(P.id); siteId = id; render();
+    };
+  }
+  /* ---------- asking for a quote for more work (customer_request_quote) ---------- */
+  function requestHTML(s){
+    const mine = (P.requests||[]).filter(q=>q.site===s.id);
+    const list = mine.length ? `<div class="pt-req-list">${mine.map(q=>`<div class="pt-req"><div><b>${esc(q.services.join(', '))}</b><small>Asked ${fmtD(q.at)}${q.timing?' · '+esc(q.timing):''}${q.details?' · '+esc(q.details):''}</small>${q.reply?`<small class="pt-req-reply">Purgō: ${esc(q.reply)}</small>`:''}</div><span class="pt-st ${(RQ[q.status]||RQ.open)[1]}">${(RQ[q.status]||RQ.open)[0]}</span></div>`).join('')}</div>` : '';
+    if(asking===s.id) return `<section class="card pf-noprint"><h3 style="margin-top:0">Request a quote</h3>
+      <p class="hint">Tick what you'd like us to quote for at ${esc(s.name||s.address)}. We'll price it and add it to your quote.</p>
+      <div class="checks" style="margin:10px 0">${SERVICES.map((x,ix)=>`<label class="ck"><input type="checkbox" data-rs="${ix}">${esc(x)}</label>`).join('')}</div>
+      <div class="fields"><label class="f wide">Details (optional)<textarea id="rqDet" rows="3" maxlength="2000" placeholder="e.g. front elevation only, moss on the north roof, the car park as well"></textarea></label>
+        <label class="f">When<select id="rqWhen">${TIMING.map(t=>`<option>${esc(t)}</option>`).join('')}</select></label></div>
+      <div class="vb-actions" style="margin-top:12px"><button class="btn" type="button" id="rqCancel">Cancel</button><button class="btn pri" type="button" id="rqSend" ${previewOf?'disabled':''}>Send request</button></div>
+      ${previewOf?'<p class="hint">Preview: the customer sends requests here.</p>':''}${list}</section>`;
+    return `<section class="card"><div class="svc-head"><h3 style="margin:0">Other work at this property</h3><button class="btn sm pri pf-noprint" type="button" id="rqOpen">Request a quote</button></div>
+      ${list || '<p class="hint" style="margin:8px 0 0">Need windows, roof, gutters, driveways or anything else here? Ask for a quote and we\'ll price it.</p>'}</section>`;
+  }
+  function bindRequest(s){
+    const o = $('rqOpen'); if(o) o.onclick = ()=>{ asking = s.id; editing = null; render(); };
+    const c = $('rqCancel'); if(c) c.onclick = ()=>{ asking = null; render(); };
+    const go = $('rqSend'); if(!go) return;
+    go.onclick = async ()=>{
+      const svc = [...root().querySelectorAll('[data-rs]:checked')].map(b=>SERVICES[+b.dataset.rs]);
+      if(!svc.length){ flash('Tick at least one service'); return; }
+      go.disabled = true;
+      const {error} = await sb.rpc('customer_request_quote', {p_site:s.id, p_services:svc, p_details:$('rqDet').value, p_timing:$('rqWhen').value});
+      if(error){ go.disabled = false; flash(isNetErr(error) ? 'No connection. Nothing was sent – please try again.' : 'Not sent: ' + error.message); return; }
+      asking = null; flash('Thank you – we\'ll be in touch with a price');
+      keepTab = true; const id = s.id; await open(P.id); siteId = id; render();
+    };
   }
 
   /* ---------- accepting the quote ---------- */
