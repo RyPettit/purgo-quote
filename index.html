@@ -178,7 +178,11 @@
           </div>
           <div class="checks wn-b" style="margin-top:12px">
             <label class="ck"><input type="checkbox" id="wnSills" checked>Sills &amp; doors</label>
-            <label class="ck"><input type="checkbox" id="wnFirst">First / one-off clean (build-up) <small>+<span data-r="firstClean"></span>%</small></label>
+            <label class="ck" id="wnFirstWrap"><input type="checkbox" id="wnFirst">First / one-off clean (build-up) <small>+<span data-r="firstClean"></span>%</small></label>
+          </div>
+          <div class="fields wn-reg" style="margin-top:12px">
+            <label class="ck f"><input type="checkbox" id="wnFcOn">First Clean Surcharge<small>first clean only</small></label>
+            <label class="f">Surcharge<span class="inrow"><select id="wnFcT" aria-label="Surcharge type" style="flex:0 0 64px;width:64px"><option value="pct">%</option><option value="gbp">£</option></select><input id="wnFcV" type="number" min="0" step="0.5" value="50" inputmode="decimal" aria-label="Surcharge amount"></span></label>
           </div>
           <div class="fields disc"><label class="f">Windows discount<span class="inrow"><select id="dsWnT" aria-label="Discount type"><option value="pct">%</option><option value="gbp">£</option></select><input id="dsWnV" type="number" min="0" step="0.5" value="0" inputmode="decimal"></span></label><label class="f">Reason (shown on quote)<input id="dsWnR" placeholder="e.g. Loyalty discount"></label></div>
           <p class="hint" id="wnHint"></p>
@@ -458,16 +462,16 @@
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="config.js"></script>
 <script src="vendor/supabase-2.117.3.js"></script>
-<script src="purgo.js?v=962a949b7b"></script>
+<script src="purgo.js?v=55b57c5a20"></script>
 <script src="measure.js?v=f88bc2a42d"></script>
 <script src="portfolio.js?v=704c4911e9"></script>
 <script src="mail.js?v=e43fa343f8"></script>
 <script src="accounts.js?v=e22525f38e"></script>
-<script src="jobs.js?v=4240977ba5"></script>
+<script src="jobs.js?v=a2bc2b6261"></script>
 <script src="invoices.js?v=1727c81c66"></script>
 <script src="reminders.js?v=786eee3739"></script>
 <script src="home.js?v=abe276cebe"></script>
-<script src="today.js?v=c2c82dfe9e"></script>
+<script src="today.js?v=c1bd3816b5"></script>
 <script src="growth.js?v=8f76452283"></script>
 <script src="portal.js?v=4afff4439d"></script>
 <script src="website.js?v=afe6545b23"></script>

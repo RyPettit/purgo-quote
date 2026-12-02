@@ -41,7 +41,7 @@ const TODAY = (()=>{
     loading = true; render();
     try{
       await loadCals();
-      let q = sb.from('visits').select('id,date,start_time,duration_min,status,price,notes,skip_reason,done_at,done_by_name,calendar_id,account_id,job_id,accounts(name,phone,kind),jobs(title,service,line,postcode,notes,frequency_weeks,monthly)')
+      let q = sb.from('visits').select('id,date,start_time,duration_min,status,price,surcharge,notes,skip_reason,done_at,done_by_name,calendar_id,account_id,job_id,accounts(name,phone,kind),jobs(title,service,line,postcode,notes,frequency_weeks,monthly)')
         .eq('date', date).in('status', ['booked','done','skipped']).order('start_time', {nullsFirst:false}).order('created_at');
       if(who) q = q.eq('calendar_id', who);
       const {data, error} = await q;
@@ -162,7 +162,7 @@ const TODAY = (()=>{
     const thumbs = ph.map(p => { const src = p.local || urls[p.path]; return src ? `<a class="td-ph" href="${esc(src)}" target="_blank" rel="noopener"><img src="${esc(src)}" alt="${esc(p.kind)} photo" loading="lazy"><span>${esc(p.kind)}</span></a>` : ''; }).join('');
     return `<article class="td-card ${v.status}" data-v="${v.id}">
       <div class="td-top"><span class="td-n">${i+1}</span><div class="td-main">
-        <div class="td-name"><b>${esc(a.name || 'Customer')}</b>${+v.price ? `<span class="td-price">${gbp(+v.price)}</span>` : ''}</div>
+        <div class="td-name"><b>${esc(a.name || 'Customer')}</b>${+v.price ? `<span class="td-price">${gbp(+v.price)}${+v.surcharge>0 ? ' · first clean' : ''}</span>` : ''}</div>
         <div class="td-line">${v.start_time ? `<b>${v.start_time.slice(0,5)}</b> · ` : ''}${esc(SVC[j.service] || j.title || 'Visit')}${v.duration_min ? ` · ${v.duration_min} min` : ''}</div>
         <div class="td-addr">${esc(addr(v) || 'No address on the job')}</div>
         ${j.notes ? `<div class="td-note"><b>Notes:</b> ${esc(j.notes)}</div>` : ''}

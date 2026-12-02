@@ -387,8 +387,16 @@ function calcNow(){
       $('wnHint').textContent = 'Per-window pricing suits commercial frontages and non-standard properties. Property size sets the sills & doors price.';
     }
     if(!own && $('wnSills').checked) wls.push(line(g, 'Sills & doors', R['sill'+t], WIN_NAMES[t]));
+    // regular cleans: the build-up is charged once as the First Clean Surcharge (the old uplift stays only on quotes that already use it)
+    document.querySelectorAll('#sec-wn .wn-reg').forEach(x=>x.hidden = !wf);
+    $('wnFirstWrap').hidden = own || (!!wf && !$('wnFirst').checked);
+    $('wnFcV').disabled = $('wnFcT').disabled = !$('wnFcOn').checked;
     if(!own && $('wnFirst').checked) hide(line(g, 'First clean uplift', (base + ($('wnSills').checked?R['sill'+t]:0))*R.firstClean/100, `+${R.firstClean}% for build-up on first visit`), wls, 'first clean uplift');
     const cons = num('wnCons'); if(cons) line(g, 'Conservatory roof', cons);
+    if(wf && $('wnFcOn').checked){
+      const each = g.lines.reduce((s,l)=>s+l.amt,0), v = Math.max(0, num('wnFcV')), pct = $('wnFcT').value==='pct';
+      line(g, FCS, round2(pct ? each*v/100 : v), pct ? `${+v}% of the ${gbp(each)} clean · first clean only` : 'First clean only');
+    }
     const litres = n*R.waterPerWin*(!own && $('wnSills').checked?1.3:1)*(!own && $('wnFirst').checked?1.5:1);
     o.cost.water += litres*R.waterCost;
     if(n){ o.setupT += R.winSetup/60; task('wn', 'Windows', n*R.winMins*(!own && $('wnFirst').checked?1.5:1)/60, w, 3); }
@@ -514,6 +522,13 @@ function calcNow(){
     g.lines.push({label:`${why || 'Discount'}${pct ? ` (${+v}% off)` : ''}`, amt:-off, detail:pct ? `${+v}% off ${gbp(base)}` : `${gbp(off)} off ${gbp(base)}`, disc:true});
     o.discTotal += off;
   });
+
+  // the customer sees what the first clean costs and what each clean costs after it
+  const wg = o.groups.find(g=>g.name.startsWith('Windows') && g.lines.some(l=>l.label===FCS));
+  if(wg){
+    const fc = fcSplit(wg.lines);
+    o.notes.push(`The First Clean Surcharge of ${gbp(fc.once)} is added to the first clean only. After that, each clean is ${gbp(fc.each)}${$('vatOn').checked?' plus VAT':''}.`);
+  }
 
   // Travel
   const tv = travel(); o.tv = tv;
@@ -720,6 +735,16 @@ let lastQuoteModel = null;
    The same sums run in the customer's online quote (q.html) and the quote-public function. */
 const SECTION_RX = /^(Pressure washing|Gutters|Roof cleaning|Windows)/;
 const TOPUP = 'Minimum charge top-up';
+// First Clean Surcharge: a regular window clean's one-off charge for the first visit (a line in the Windows section).
+// Any section discount comes off it in proportion. Amounts are before VAT.
+const FCS = 'First Clean Surcharge';
+function fcSplit(lines){
+  const amt = l => +l.amt||0;
+  const pre = lines.reduce((s,l)=>s+(amt(l)>0?amt(l):0),0), sub = lines.reduce((s,l)=>s+amt(l),0);
+  const raw = lines.filter(l=>l.label===FCS).reduce((s,l)=>s+amt(l),0);
+  const once = pre>0 ? round2(raw*sub/pre) : 0;
+  return {once, each:round2(sub-once)};
+}
 function quoteOptions(o){
   const r2 = round2, sections = [], fixed = []; let adj = 0;
   o.groups.filter(g=>g.lines.length).forEach(g=>{
@@ -826,7 +851,7 @@ function restore(s){
   if(window.PURGO_MEASURE && typeof MEASURE!=='undefined') MEASURE.restore(s.measures||[]);
   renderPw(); renderRf(); renderRfChem();
   DISC.forEach(([k])=>{ $('ds'+k+'V').value=0; $('ds'+k+'T').value='pct'; $('ds'+k+'R').value=''; });   // quotes saved before discounts existed have none
-  $('email').value = ''; $('wnPrice').value = 'builder'; $('wnOwn').value = 0; $('wnFreq').value = '4';   // quotes saved before own-price existed used the builder
+  $('email').value = ''; $('wnPrice').value = 'builder'; $('wnOwn').value = 0; $('wnFreq').value = '4'; $('wnFcOn').checked = false; $('wnFcT').value = 'pct'; $('wnFcV').value = R.firstClean;   // quotes saved before own-price existed used the builder
   Object.entries(s.form||{}).forEach(([id,v])=>{ const el=$(id); if(!el) return; if(el.type==='checkbox') el.checked=!!v; else el.value=v; });
   ramsTouched = true;   // a saved quote keeps the RAMS choice it was saved with
   syncSvc(); resolvePc(); render();
@@ -1007,9 +1032,9 @@ $('qCarry').onclick = ()=> show('quote');
 $('qBackList').onclick = ()=> show('quotes');
 $('newJob').onclick = ()=>{
   ['cust','addr','pc','phone','email','jobNotes','gtRepD','cxOtherD','milesOv'].forEach(id=>$(id).value='');
-  ['adj','gtM','gtGuard','gtFas','gtRep','wnCount','wnCons','wnOwn','cxOther','coPerm','otherCost'].forEach(id=>$(id).value=0); DISC.forEach(([k])=>{ $('ds'+k+'V').value=0; $('ds'+k+'T').value='pct'; $('ds'+k+'R').value=''; }); $('wnPrice').value='builder'; $('wnFreq').value='4'; ramsTouched = false;
+  ['adj','gtM','gtGuard','gtFas','gtRep','wnCount','wnCons','wnOwn','cxOther','coPerm','otherCost'].forEach(id=>$(id).value=0); DISC.forEach(([k])=>{ $('ds'+k+'V').value=0; $('ds'+k+'T').value='pct'; $('ds'+k+'R').value=''; }); $('wnPrice').value='builder'; $('wnFreq').value='4'; $('wnFcT').value='pct'; $('wnFcV').value=R.firstClean; ramsTouched = false;
   $('workers').value=1; ['wSetup','wCx','wPw','wGt','wWn','wRf','wTower'].forEach(id=>$(id).value=''); $('rfPos').value=1; $('coFreq').value=1;
-  document.querySelectorAll('#cxList input, #gtCons, #gtHeavy, #wnFirst, #coOoh, #coInd, #coBar').forEach(c=>c.checked=false);
+  document.querySelectorAll('#cxList input, #gtCons, #gtHeavy, #wnFirst, #wnFcOn, #coOoh, #coInd, #coBar').forEach(c=>c.checked=false);
   pwRows=[{name:'Driveway',surf:'block',sqm:0,soil:'normal',sand:true,chems:[]}];
   rfRows=[newRf(1)]; renderRf();
   rfChems = null; customNotes = null; loc = null; makeRef(); renderPw(); renderRfChem(); render();

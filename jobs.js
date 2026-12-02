@@ -149,7 +149,7 @@ const JOBS = (()=>{
         <small>${esc(SVC_SHORT[j.service]||'')}${j.title?' · '+esc(j.title):''} · ${esc(where(j))}</small>
         ${j.notes ? `<small>Access: ${esc(j.notes)}</small>` : ''}${v.notes ? `<small>Note: ${esc(v.notes)}</small>` : ''}
         ${v.gcal_error ? `<small class="jb-err">Calendar: ${esc(v.gcal_error)}</small>` : ''}</div>
-      <div class="v">${gbp(+(v.price ?? j.price) || 0)}${v.status!=='booked' ? `<small class="pill ${v.status==='done'?'accepted':'declined'}">${VST[v.status]}</small>` : ''}</div>
+      <div class="v">${gbp(+(v.price ?? j.price) || 0)}${+v.surcharge>0?`<small>incl. ${gbp(+v.surcharge)} first clean</small>`:''}${v.status!=='booked' ? `<small class="pill ${v.status==='done'?'accepted':'declined'}">${VST[v.status]}</small>` : ''}</div>
       <div class="qacts">${v.status==='booked' ? `<button class="btn sm pri" type="button" data-vdone="${v.id}">Done</button><button class="btn sm" type="button" data-vmove="${v.id}">Move</button><button class="btn sm" type="button" data-vskip="${v.id}">Skip</button>`
         : `<button class="btn sm" type="button" data-vundo="${v.id}">Undo</button>`}</div>
       ${isMove ? `<div class="fields jb-move wide">
@@ -376,7 +376,7 @@ const JOBS = (()=>{
     }
     if(ins.length){ const {error} = await sb.from('visits').insert(ins); if(ignoreDup(error)) throw error; }
     // times: the round's start, then each customer's job length plus the drive to the next, in driving order
-    const qv2 = await sb.from('visits').select('id,job_id,round_date_id,date,start_time,calendar_id,status,price,detached').in('round_date_id', rds.map(x=>x.id)).neq('status','cancelled');
+    const qv2 = await sb.from('visits').select('id,job_id,round_date_id,date,start_time,calendar_id,status,price,surcharge,detached').in('round_date_id', rds.map(x=>x.id)).neq('status','cancelled');
     if(qv2.error) throw qv2.error;
     for(const rd of rds){
       let t = hm(rd.start_time) || '08:30', prev = null;
@@ -389,7 +389,7 @@ const JOBS = (()=>{
         if(hm(v.start_time)!==t) patch.start_time = t;
         if(v.date!==rd.date) patch.date = rd.date;
         if(v.calendar_id!==rd.calendar_id) patch.calendar_id = rd.calendar_id;
-        if(+v.price!==+j.price) patch.price = j.price;
+        if(+v.price!==round2(+j.price + (+v.surcharge||0))) patch.price = round2(+j.price + (+v.surcharge||0));   // the first clean also carries its surcharge
         if(Object.keys(patch).length){ const {error} = await sb.from('visits').update(patch).eq('id', v.id); if(error) throw error; }
       }
     }
@@ -560,18 +560,29 @@ const JOBS = (()=>{
   }
   function guessSvc(s){ s = String(s||'').toLowerCase(); return /window/.test(s) ? 'windows' : /gutter|fascia|soffit/.test(s) ? 'gutters' : /roof|moss/.test(s) ? 'roof' : /pressure|patio|drive|jet|soft wash|render/.test(s) ? 'pressure' : 'other'; }
   // names: the quote sections this job is for (all of them when not given); withFixed: include travel/access
+  // a regular window quote's First Clean Surcharge comes off the per-visit price and is charged on the first clean only
+  function surchargeOf(qt, names, wf){
+    if(!wf) return 0;
+    const opt = optionsOf(qt), vat = 1 + (opt.vatRate||0)/100;
+    return Math.round((qt.lines||[]).filter(g=>/^Windows/.test(g.name) && (!names || names.includes(g.name)))
+      .reduce((t,g)=>t + fcSplit(g.lines||[]).once, 0) * vat * 100) / 100;
+  }
+  function withSurcharge(p, qt, names){
+    const fs = surchargeOf(qt, names, p.frequency_weeks);
+    return fs > 0 ? {...p, price:Math.max(0, Math.round((p.price - fs)*100)/100), first_surcharge:fs} : p;
+  }
   function prefillFromQuote(qt, names, withFixed){
     const f = ((qt.state||{}).form||{});
     if(names && names.length){
       const opt = optionsOf(qt), p = pickPrice(opt, names, withFixed);
       const svc = guessSvc(names[0]), wf = names.some(n=>/^Windows/.test(n)) && f['on-wn'] ? (+f.wnFreq || null) : null;
-      return {service:svc, title:names.join(', '), price:p.total, line:qt.address||'', postcode:qt.postcode||'', quote_id:qt.id, frequency_weeks:wf,
-        quote_sections: p.all ? null : names};
+      return withSurcharge({service:svc, title:names.join(', '), price:p.total, line:qt.address||'', postcode:qt.postcode||'', quote_id:qt.id, frequency_weeks:wf,
+        quote_sections: p.all ? null : names}, qt, names);
     }
     const groups = (qt.lines||[]).map(g=>g.name).filter(Boolean);
     const svc = guessSvc(groups[0]||'');
     const wf = svc==='windows' && f['on-wn'] ? (+f.wnFreq || null) : null;   // window quotes say how often
-    return {service:svc, title:groups.join(', '), price:+qt.total||0, line:qt.address||'', postcode:qt.postcode||'', quote_id:qt.id, frequency_weeks:wf};
+    return withSurcharge({service:svc, title:groups.join(', '), price:+qt.total||0, line:qt.address||'', postcode:qt.postcode||'', quote_id:qt.id, frequency_weeks:wf}, qt, null);
   }
   // job discounts: price is what's charged; base_price is the price before the discount
   function jobNet(base, type, val){ base = +base||0; val = Math.max(0, +val||0); if(!val) return base;
@@ -591,6 +602,7 @@ const JOBS = (()=>{
       <label class="f">Discount<span class="inrow"><select id="jfDT" aria-label="Discount type" style="flex:0 0 64px;width:64px"><option value="pct" ${j.discount_type!=='gbp'?'selected':''}>%</option><option value="gbp" ${j.discount_type==='gbp'?'selected':''}>£</option></select><input id="jfDV" type="number" step="0.5" min="0" inputmode="decimal" value="${+j.discount_value||0}"></span></label>
       <label class="f">Discount reason<input id="jfDR" value="${esc(j.discount_note||'')}" placeholder="e.g. Neighbour discount"></label>
       <div class="f"><span>Charged per visit</span><b id="jfNet" style="font-size:1.05rem;color:var(--ink)"></b></div>
+      <label class="f jf-fcs">First Clean Surcharge (£)<input id="jfFcs" type="number" step="0.01" min="0" inputmode="decimal" value="${+j.first_surcharge>0 ? +j.first_surcharge : ''}" placeholder="0"><small class="hint">Added to the first clean only</small></label>
       <label class="f wide">What's included<input id="jfTitle" value="${esc(j.title||'')}" placeholder="e.g. Front & back, conservatory, frames every 3rd clean"></label>
       <label class="f">How often<select id="jfFreq">${freqOpts(j)}</select></label>
       <label class="f">Next due<input id="jfDue" type="date" value="${j.next_due||''}"></label>
@@ -609,7 +621,7 @@ const JOBS = (()=>{
     const jobName = id => { const j = J.jobs.find(x=>x.id===id); return j ? `${SVC_SHORT[j.service]}${j.line?' · '+j.line:''}` : ''; };
     const vrow = v => `<div class="jb-v ${v.status}"><div class="jb-t">${fmtDay(v.date)}<small>${v.start_time?hm(v.start_time):''}</small></div>
       <div class="m">${calDot(v.calendar_id)}<b>${esc(jobName(v.job_id))}</b><small>${esc(calName(v.calendar_id))}${v.done_by_name&&v.status==='done'?' · done by '+esc(v.done_by_name):''}${v.notes?' · '+esc(v.notes):''}</small></div>
-      <div class="v">${gbp(+v.price||0)}${v.status!=='booked'?`<small class="pill ${v.status==='done'?'accepted':'declined'}">${VST[v.status]}</small>`:''}</div>
+      <div class="v">${gbp(+v.price||0)}${+v.surcharge>0?`<small>incl. ${gbp(+v.surcharge)} first clean</small>`:''}${v.status!=='booked'?`<small class="pill ${v.status==='done'?'accepted':'declined'}">${VST[v.status]}</small>`:''}</div>
       <div class="qacts">${v.status==='booked' ? `<button class="btn sm pri" type="button" data-vdone="${v.id}">Done</button><button class="btn sm" type="button" data-vmove="${v.id}">Move</button>` : `<button class="btn sm" type="button" data-vundo="${v.id}">Undo</button>`}</div>
       ${moving===v.id ? `<div class="fields jb-move wide"><label class="f">Date<input type="date" id="mvDate" value="${v.date}"></label><label class="f">Time<input type="time" id="mvTime" value="${hm(v.start_time)}"></label><label class="f">Calendar<select id="mvCal">${calOpts(v.calendar_id)}</select></label><label class="f">Note<input id="mvNote" value="${esc(v.notes||'')}"></label>
         <div class="vb-actions wide"><button class="btn sm del" type="button" id="mvDel">Cancel booking</button><button class="btn sm" type="button" id="mvCancel">Close</button><button class="btn sm pri" type="button" id="mvSave">Save</button></div></div>` : ''}</div>`;
@@ -619,7 +631,7 @@ const JOBS = (()=>{
       ${acc.editing==='new' ? jobForm(d, acc.prefill || {}) : ''}
       ${J.jobs.map(j=> acc.editing===j.id ? jobForm(d, j) : `<div class="qitem jb-acj ${j.status}"><div class="m"><b>${esc(SVC[j.service])}${j.title?` <span class="hint">· ${esc(j.title)}</span>`:''}</b><small>JB-${j.job_no} · ${esc(where(j)||'no address')}</small>
           <small>${freqLabel(j.frequency_weeks, j.monthly)}${j.round_id?' · '+esc((rounds.find(r=>r.id===j.round_id)||{}).name||'round'):''} · ${calDot(j.calendar_id)}${esc(calName(j.calendar_id))} · <b>${j.status==='active'?dueText(j):j.status==='paused'?'Paused':'Finished'}</b></small>${j.notes?`<small>Access: ${esc(j.notes)}</small>`:''}</div>
-          <div class="v">${gbp(+j.price||0)}${discText(j)?`<small>${esc(discText(j))}</small>`:''}</div>
+          <div class="v">${gbp(+j.price||0)}${discText(j)?`<small>${esc(discText(j))}</small>`:''}${+j.first_surcharge>0?`<small>+ ${gbp(+j.first_surcharge)} first clean</small>`:''}</div>
           <div class="qacts">${j.status==='active' ? `<button class="btn sm pri" type="button" data-jbook="${j.id}">Book</button>` : ''}<button class="btn sm" type="button" data-jedit="${j.id}">Edit</button></div>
           ${acc.bookFor===j.id ? `<div class="fields jb-move wide"><label class="f">Date<input type="date" id="jbDate" value="${j.next_due && j.next_due>today() ? j.next_due : addDays(today(),1)}"></label><label class="f">Time<input type="time" id="jbTime"></label><label class="f">Calendar<select id="jbCal">${calOpts(j.calendar_id || (defCal()||{}).id)}</select></label>
             <div class="vb-actions wide"><button class="btn sm" type="button" id="jbCancel">Cancel</button><button class="btn sm pri" type="button" id="jbGo">Book visit</button></div></div>` : ''}</div>`).join('')}
@@ -649,12 +661,14 @@ const JOBS = (()=>{
       const showNet = ()=>{ const b = +$('jfPrice').value||0, n = jobNet(b, $('jfDT').value, $('jfDV').value);
         $('jfNet').textContent = gbp(n) + (n<b ? ` (${gbp(b-n)} off)` : ''); };
       ['jfPrice','jfDT','jfDV'].forEach(id=>{ $(id).addEventListener('input', showNet); $(id).addEventListener('change', showNet); }); showNet();
+      const showFcs = ()=>{ const w = document.querySelector('.jf-fcs'); if(w) w.hidden = !$('jfFreq').value && !(+$('jfFcs').value>0); };
+      $('jfFreq').addEventListener('change', showFcs); showFcs();
       $('jfCancel').onclick = ()=>{ acc.editing = null; acc.prefill = null; again(true); };
       $('jfSave').onclick = async ()=>{
         const id = acc.editing, old = J.jobs.find(x=>x.id===id) || {};
         const v = {account_id:d.acc.id, address_id:($('jfAddr')||{}).value||null, line:$('jfLine').value.trim()||null, postcode:fmtPc($('jfPc').value)||null,
           service:$('jfSvc').value, title:$('jfTitle').value.trim()||null, ...jobPrice(), ...readFreq($('jfFreq').value),
-          next_due:$('jfDue').value||null, round_id:$('jfRound').value||null, calendar_id:$('jfCal').value||null, duration_min:Math.max(5, +$('jfDur').value||30), notes:$('jfNotes').value.trim()||null};
+          first_surcharge:Math.max(0, Math.round((+$('jfFcs').value||0)*100)/100), next_due:$('jfDue').value||null, round_id:$('jfRound').value||null, calendar_id:$('jfCal').value||null, duration_min:Math.max(5, +$('jfDur').value||30), notes:$('jfNotes').value.trim()||null};
         if($('jfStatus')) v.status = $('jfStatus').value;
         if(v.discount_type==='pct' && v.discount_value>100){ flash('A discount can\'t be more than 100%'); return; }
         if(!v.line && !v.postcode){ flash('Add the address for this job'); return; }
