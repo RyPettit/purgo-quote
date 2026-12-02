@@ -80,14 +80,17 @@ const PORTAL = (()=>{
     renderOverview(box, done, n);
   }
 
-  // where everything stands: quoted, waiting for a decision, accepted, booked, completed.
+  // where everything stands: waiting for a quote, quoted (waiting for their decision), accepted, booked, completed.
   // "Up to date" = of the work they've asked for, how much is done (new work lowers it until it's done).
+  const isInstructed = (s, acc) => acc.has(s.id) || ['booked','done','noaccess'].includes(js(s));
   function stages(){
-    const S = P.sites, acc = acceptedMap(), quoted = items(), waiting = toAccept();
-    const instructed = S.filter(s=>acc.has(s.id) || ['booked','done','noaccess'].includes(js(s)));
+    const S = P.sites.filter(s=>!s.is_group), acc = acceptedMap(), waiting = toAccept(), onQuote = new Set(items().map(i=>i.id));
+    const toQuote = S.filter(s=>!onQuote.has(s.id) && !isInstructed(s, acc));   // asked for, not quoted yet
+    const quoted = waiting;                                                      // quoted, waiting for their decision
+    const instructed = S.filter(s=>isInstructed(s, acc));
     const done = instructed.filter(s=>js(s)==='done');
     const toBook = instructed.filter(s=>!['booked','done','noaccess'].includes(js(s)));
-    return {quoted, waiting, instructed, toBook, booked:S.filter(s=>js(s)==='booked'), done, noaccess:S.filter(s=>js(s)==='noaccess'),
+    return {toQuote, quoted, instructed, toBook, booked:S.filter(s=>js(s)==='booked'), done, noaccess:S.filter(s=>js(s)==='noaccess'),
       pct: instructed.length ? Math.round(done.length/instructed.length*100) : null};
   }
   function renderOverview(box, done, n){
@@ -98,8 +101,8 @@ const PORTAL = (()=>{
     box.innerHTML = `
       <section class="card pt-hero"><div class="pt-ring" style="--p:${pct}" title="Of the work you've asked us to do, how much is complete"><b>${G.pct===null?'–':pct+'%'}</b><span>up to date</span></div>
         <div class="pt-counts">
-          ${G.quoted.length ? `<button type="button" class="pt-cnt" data-go="quote"><b>${G.quoted.length}</b><span>Quoted</span></button>
-          <button type="button" class="pt-cnt ${G.waiting.length?'warn':''}" data-go="quote"><b>${G.waiting.length}</b><span>Outstanding quotes</span></button>` : ''}
+          <button type="button" class="pt-cnt" data-f="toquote"><b>${G.toQuote.length}</b><span>Outstanding quotes</span></button>
+          <button type="button" class="pt-cnt ${G.quoted.length?'warn':''}" data-go="${G.quoted.length?'quote':''}"><b>${G.quoted.length}</b><span>Quoted, to accept</span></button>
           <button type="button" class="pt-cnt" data-go="${G.toBook.length?'quote':''}"><b>${G.instructed.length}</b><span>Accepted jobs</span></button>
           <button type="button" class="pt-cnt" data-f="booked"><b>${G.booked.length}</b><span>Booked</span></button>
           <button type="button" class="pt-cnt good" data-f="done"><b>${G.done.length}</b><span>Completed</span></button>
@@ -130,10 +133,12 @@ const PORTAL = (()=>{
   function bindLines(box){ box.querySelectorAll('[data-site]').forEach(a=> a.onclick = e=>{ e.preventDefault(); siteId = a.dataset.site; tab = 'sites'; render(); window.scrollTo(0,0); }); }
 
   function renderSites(box){
-    const rows = P.sites.filter(s=>(filter===null || js(s)===filter) && (!q || [s.name,s.address,s.postcode].join(' ').toLowerCase().includes(q.toLowerCase())));
+    const G = stages(), inSet = a => new Set(a.map(x=>x.id)), sets = {toquote:inSet(G.toQuote), quoted:inSet(G.quoted.map(i=>({id:i.id}))), accepted:inSet(G.instructed)};
+    const pass = s => filter===null || (sets[filter] ? sets[filter].has(s.id) : js(s)===filter);
+    const rows = P.sites.filter(s=>pass(s) && (!q || [s.name,s.address,s.postcode].join(' ').toLowerCase().includes(q.toLowerCase())));
     box.innerHTML = `<section class="card">
       <div class="pf-tools"><input type="search" id="ptQ" placeholder="Search name, address, postcode…" value="${esc(q)}">
-        <select id="ptF"><option value="">All</option>${Object.entries(JOB).map(([k,v])=>`<option value="k:${k}" ${filter===k?'selected':''}>${v[0]} (${P.sites.filter(s=>js(s)===k).length})</option>`).join('')}</select></div>
+        <select id="ptF"><option value="">All</option>${[['toquote','Waiting for a quote'],['quoted','Quoted, to accept'],['accepted','Accepted']].map(([k,l])=>`<option value="k:${k}" ${filter===k?'selected':''}>${l} (${sets[k].size})</option>`).join('')}${Object.entries(JOB).map(([k,v])=>`<option value="k:${k}" ${filter===k?'selected':''}>${v[0]} (${P.sites.filter(s=>js(s)===k).length})</option>`).join('')}</select></div>
       <div class="pf-tbl"><table class="pt-tbl"><thead><tr><th>#</th><th>Property</th><th>Status</th><th>Date</th><th class="r">Photos</th><th>Report</th></tr></thead>
       <tbody>${rows.map(s=>{ const st = JOB[js(s)]||JOB[''], j = s.job||{}; return `<tr data-site="${s.id}"><td>${esc(rf(s))}</td><td><b>${esc(s.name||s.address)}</b><small>${s.name?esc(s.address)+', ':''}${esc(s.postcode||'')}</small></td><td><span class="pt-st ${st[1]}">${st[0]}</span></td><td>${js(s)==='done'?fmtD(j.done):js(s)==='booked'?(fmtD(j.booked)||'TBC'):''}</td><td class="r">${(s.photos||[]).length||''}</td><td>${s.report?'✓':''}${(s.files||[]).length?` <small>${s.files.length} file${s.files.length>1?'s':''}</small>`:''}</td></tr>`; }).join('') || '<tr><td colspan="6"><small>No properties match.</small></td></tr>'}</tbody></table></div></section>`;
     $('ptQ').oninput = e=>{ q = e.target.value; const p = e.target.selectionStart; renderSites(box); const el = $('ptQ'); el.focus(); el.setSelectionRange(p,p); };
