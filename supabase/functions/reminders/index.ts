@@ -10,7 +10,7 @@
 //   {action:"mk_reply", token, answer:"yes"|"no", note}
 // Messages come from public.message_templates and public.business_profile (see supabase/messages.sql).
 import { cors, reply, serviceClient, trySend, SIG_HTML, cleanEmails, getConn } from "../_shared/gmail.ts";
-import { getBusiness, getTemplate, businessVars, fill, firstName, textToHtml, ukNow, longDate, fmtDate, portalUrl } from "../_shared/messages.ts";
+import { getBusiness, getTemplate, businessVars, fill, firstName, greetName, textToHtml, ukNow, longDate, fmtDate, portalUrl } from "../_shared/messages.ts";
 import type { Business } from "../_shared/messages.ts";
 import { sendSms, smsConfigured, smsProvider, ukMobile } from "../_shared/sms.ts";
 
@@ -145,7 +145,7 @@ async function reviewRequests(db: Db, M: any, biz: Business) {
     if (!a) continue;
     const { data: fb, error } = await db.from("feedback").insert({ account_id: a.id, visit_id: v.id, service: svcName(v.jobs) }).select("id,token").single();
     if (error || !fb) continue;
-    const vars = { ...businessVars(biz), first_name: firstName(a.name, a.kind), customer_name: a.name, service: svcName(v.jobs), date: fmtDate(v.date), link: `${portalUrl(biz)}/f?t=${fb.token}` };
+    const vars = { ...businessVars(biz), first_name: await greetName(db, a), customer_name: a.name, service: svcName(v.jobs), date: fmtDate(v.date), link: `${portalUrl(biz)}/f?t=${fb.token}` };
     const ch = await reach(db, biz, a as Acc, "review_request", vars, "How did we do?", { growth: "review" });
     if (ch) { await db.from("feedback").update({ channel: ch, sent_at: new Date().toISOString() }).eq("id", fb.id); sent++; }
     else await db.from("feedback").update({ channel: "none" }).eq("id", fb.id);   // nobody to send to: don't try again for this gap
@@ -189,7 +189,7 @@ async function repeatPrompts(db: Db, M: any, biz: Business, H: Awaited<ReturnTyp
       const label = (SVC[svc] || svc).toLowerCase().replace(/^window cleaning$/, "window clean");
       const { data: ms, error } = await db.from("marketing_sends").insert({ kind: "repeat", account_id: accId, service: svc, last_date: lastDate }).select("id,token").single();
       if (error || !ms) continue;
-      const vars = { ...businessVars(biz), first_name: firstName(a.name, a.kind), customer_name: a.name, service: label, last_date: fmtDate(lastDate), link: `${portalUrl(biz)}/f?t=${ms.token}` };
+      const vars = { ...businessVars(biz), first_name: await greetName(db, a), customer_name: a.name, service: label, last_date: fmtDate(lastDate), link: `${portalUrl(biz)}/f?t=${ms.token}` };
       const ch = await reach(db, biz, a as Acc, "repeat_prompt", vars, `Time for your ${label} again?`, { growth: "repeat", service: svc });
       await db.from("marketing_sends").update({ channel: ch || "none", sent_at: ch ? new Date().toISOString() : null }).eq("id", ms.id);
       if (ch) sent++;
@@ -211,7 +211,7 @@ async function winBacks(db: Db, M: any, biz: Business, H: Awaited<ReturnType<typ
     if (!a || (a as any).status === "archived") continue;
     const { data: ms, error } = await db.from("marketing_sends").insert({ kind: "winback", account_id: accId, last_date: lastDate }).select("id,token").single();
     if (error || !ms) continue;
-    const vars = { ...businessVars(biz), first_name: firstName(a.name, a.kind), customer_name: a.name, last_date: fmtDate(lastDate), link: `${portalUrl(biz)}/f?t=${ms.token}` };
+    const vars = { ...businessVars(biz), first_name: await greetName(db, a), customer_name: a.name, last_date: fmtDate(lastDate), link: `${portalUrl(biz)}/f?t=${ms.token}` };
     const ch = await reach(db, biz, a as Acc, "win_back", vars, "We've missed you", { growth: "winback" });
     await db.from("marketing_sends").update({ channel: ch || "none", sent_at: ch ? new Date().toISOString() : null }).eq("id", ms.id);
     if (ch) sent++;
@@ -262,7 +262,7 @@ async function bookingConfirmations(db: Db, biz: Business) {
     }
     const svcs = [...new Set(list.map(v => SVC[(v.jobs || {}).service] || (v.jobs || {}).title || "your visit"))];
     const first = list[0], j0 = first.jobs || {};
-    const vars = { ...businessVars(biz), first_name: firstName(a.name, a.kind), customer_name: a.name, date: longDate(first.date), time: timeText(first.start_time),
+    const vars = { ...businessVars(biz), first_name: await greetName(db, a), customer_name: a.name, date: longDate(first.date), time: timeText(first.start_time),
       service: andList(svcs).toLowerCase(), address: j0.line || j0.postcode || "", visit_list: list.map(visitLine).join("\n") };
     const ch = await reach(db, biz, a as Acc, key, vars, key === "welcome" ? "Welcome" : "Booking confirmation", { auto: key, visits: list.map(v => v.id) });
     for (const v of list) await mark(v);
@@ -297,7 +297,7 @@ async function skipNotices(db: Db, biz: Business) {
       const { data: nx } = await db.from("visits").select("date").eq("job_id", v.job_id).eq("status", "booked").gt("date", v.date).order("date").limit(1);
       next = nx && nx[0] ? `Your next ${svc} is booked for ${longDate(nx[0].date)}.` : "We'll see you on our next visit.";
     }
-    const vars = { ...businessVars(biz), first_name: firstName(a.name, a.kind), customer_name: a.name, service: svc, date: longDate(v.date), reason, next_step: next };
+    const vars = { ...businessVars(biz), first_name: await greetName(db, a), customer_name: a.name, service: svc, date: longDate(v.date), reason, next_step: next };
     const ch = await reach(db, biz, a as Acc, "skipped_visit", vars, "Skipped visit", { auto: "skipped", visit: v.id });
     await done(); if (ch) sent++;
   }
@@ -316,7 +316,7 @@ async function paymentThanks(db: Db, biz: Business) {
     const { data: a } = i ? await db.from("accounts").select(ACC).eq("id", i.account_id).maybeSingle() : { data: null };
     if (!i || !a || i.status === "void") { await done(); continue; }
     const paid = list.reduce((t, p) => t + (+p.amount || 0), 0), left = r2((+i.total || 0) - (+i.paid || 0));
-    const vars = { ...businessVars(biz), first_name: firstName(a.name, a.kind, i.bill_name), customer_name: i.bill_name || a.name, invoice_no: invLabel(i.invoice_no),
+    const vars = { ...businessVars(biz), first_name: await greetName(db, a, i.bill_name), customer_name: i.bill_name || a.name, invoice_no: invLabel(i.invoice_no),
       amount_paid: gbp(paid), total: gbp(i.total), amount_due: gbp(left),
       balance_line: left > 0.004 ? `There's ${gbp(left)} left to pay on this invoice.` : "That invoice is now paid in full." };
     const ch = await reach(db, biz, a as Acc, "payment_received", vars, "Payment received", { auto: "payment_received", invoice: invLabel(i.invoice_no) });
@@ -336,7 +336,7 @@ async function invoiceTexts(db: Db, biz: Business) {
     const { data: a } = await db.from("accounts").select(ACC).eq("id", i.account_id).maybeSingle();
     const how = !a || a.no_reminders ? "none" : (a.remind_by || "email"), mob = a ? ukMobile(a.phone) : "";
     if (!t || !t.enabled || !(how === "sms" || how === "both") || !mob || i.status === "void" || i.status === "draft") { await done(); continue; }
-    const vars = { ...businessVars(biz), first_name: firstName(a!.name, a!.kind, i.bill_name), customer_name: i.bill_name || a!.name, invoice_no: invLabel(i.invoice_no),
+    const vars = { ...businessVars(biz), first_name: await greetName(db, a, i.bill_name), customer_name: i.bill_name || a!.name, invoice_no: invLabel(i.invoice_no),
       total: gbp(i.total), amount_due: gbp(r2(i.total - i.paid)), pay_link: `${portalUrl(biz)}/i?t=${i.share_token}` };
     const text = fill(t.body, vars);
     try {
@@ -369,7 +369,7 @@ async function publicAction(db: Db, action: string, body: any) {
   const B = { business: biz.trading_name, phone: biz.phone || "", website: biz.website || "" };
   const { data: fb } = await db.from("feedback").select("id,account_id,service,rating,comment,opened_at,accounts(name,kind)").eq("token", token).maybeSingle();
   if (fb) {
-    const name = firstName((fb.accounts as any)?.name || "", (fb.accounts as any)?.kind);
+    const name = await greetName(db, { id: fb.account_id, ...((fb.accounts as any) || {}) });
     if (action === "fb_view") {
       if (!fb.opened_at) await db.from("feedback").update({ opened_at: new Date().toISOString() }).eq("id", fb.id);
       return reply({ kind: "review", ...B, name: name === "there" ? "" : name, service: fb.service, rating: fb.rating, google: fb.rating && fb.rating >= 4 ? (M?.google_review_url || "") : "" });
@@ -388,7 +388,7 @@ async function publicAction(db: Db, action: string, body: any) {
   }
   const { data: ms } = await db.from("marketing_sends").select("id,kind,account_id,service,response,opened_at,accounts(name,kind)").eq("token", token).maybeSingle();
   if (ms) {
-    const name = firstName((ms.accounts as any)?.name || "", (ms.accounts as any)?.kind);
+    const name = await greetName(db, { id: ms.account_id, ...((ms.accounts as any) || {}) });
     if (action === "fb_view") {
       if (!ms.opened_at) await db.from("marketing_sends").update({ opened_at: new Date().toISOString() }).eq("id", ms.id);
       return reply({ kind: ms.kind, ...B, name: name === "there" ? "" : name, service: ms.service ? (SVC[ms.service] || ms.service).toLowerCase() : "", response: ms.response });

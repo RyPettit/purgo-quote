@@ -23,17 +23,30 @@ export function businessVars(b: Business): Record<string, string> {
 export const fill = (text: string, vars: Record<string, string>) =>
   String(text || "").replace(/\{([a-z_]+)\}/g, (_, k) => vars[k] ?? "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 
-// the greeting name: the first name, both first names for "Chris & Amy Gray", or "there" for a business
+// how to address one person: "Phillipa" from "Phillipa Fox", but "Mrs Jones" stays "Mrs Jones", and "Chris & Amy Gray" → "Chris & Amy"
+export function personName(s: string | null | undefined) {
+  const n = String(s || "").trim().replace(/\s+/g, " ");
+  if (!n) return "";
+  if (/\b(ltd|limited|plc|llp|management|properties|lettings|services|group|council|school|church|trust)\b/i.test(n)) return "";
+  if (/^(mr|mrs|ms|miss|mx|dr|prof|sir|lady|lord|rev)\.?\s/i.test(n)) return n;
+  if (/ & | and /i.test(n)) { const w = n.split(" "); return w.length > 3 ? w.slice(0, -1).join(" ") : n; }
+  return n.split(" ")[0];
+}
+// the greeting name. Residential: their first name. Commercial: the main contact's first name, else the whole company name
+// ("Hi Willerby Nutrition", never "Hi Willerby"). "there" only when there's no name at all.
 export function firstName(name: string, kind?: string | null, contact?: string | null) {
-  const pick = (s: string) => {
-    const n = String(s || "").trim().replace(/\s+/g, " ");
-    if (!n) return "";
-    if (/\b(ltd|limited|plc|llp|management|properties|lettings|services|group|council|school|church|trust)\b/i.test(n)) return "";
-    if (/ & | and /i.test(n)) { const w = n.split(" "); return w.length > 3 ? w.slice(0, -1).join(" ") : n; }
-    return n.split(" ")[0];
-  };
-  if (kind && kind !== "res" && contact) return pick(contact) || "there";
-  return pick(name) || (contact ? pick(contact) : "") || "there";
+  if (kind && kind !== "res") return personName(contact) || String(name || "").trim() || "there";
+  return personName(name) || personName(contact) || "there";
+}
+// the same, looking up the account's primary contact for a commercial customer
+export async function greetName(db: SupabaseClient, a: { id?: string | null; name?: string | null; kind?: string | null } | null, fallback?: string | null) {
+  if (!a) return personName(fallback) || "there";
+  let contact: string | null = null;
+  if (a.kind && a.kind !== "res" && a.id) {
+    const { data } = await db.from("account_contacts").select("name").eq("account_id", a.id).eq("is_primary", true).order("created_at").limit(1).maybeSingle();
+    contact = data?.name || null;
+  }
+  return firstName(a.name || fallback || "", a.kind, contact);
 }
 
 export const textToHtml = (text: string) =>

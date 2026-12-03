@@ -19,7 +19,7 @@
 //   {action:"pay", token}    -> {url} Stripe Checkout for what's left to pay
 // GET ?code=…&state=…  Sage's redirect after approving.   POST with Stripe-Signature: Stripe's webhook.
 import { cors, reply, serviceClient, trySend, escHtml, SIG_HTML, cleanEmails } from "../_shared/gmail.ts";
-import { getBusiness, getTemplate, businessVars, fill, firstName, ukNow } from "../_shared/messages.ts";
+import { getBusiness, getTemplate, businessVars, fill, firstName, greetName, ukNow } from "../_shared/messages.ts";
 import { sendSms, smsConfigured, ukMobile } from "../_shared/sms.ts";
 
 type Db = ReturnType<typeof serviceClient>;
@@ -343,21 +343,21 @@ function emailHtml(L: Loaded, message: string, link: string) {
     `<div style="margin-top:24px;border:1px solid #d4e4ee;border-radius:10px;padding:14px">${invoiceTable(L)}</div>` +
     (L.s.footer ? `<p style="margin:12px 0 0;color:#53708a;font-size:13px">${escHtml(L.s.footer)}</p>` : "") + `</div>`;
 }
-const firstNameOf = (s: string) => { const n = String(s || "").trim(); if (!n || /\b(ltd|limited|plc|llp|management|properties|lettings|services|group|council|school|church)\b/i.test(n)) return ""; return n.split(/\s+/)[0]; };
-export function defaultMessage(L: Loaded, sender = "Purgō") {
-  const n = firstNameOf(L.inv.bill_name), due = r2(L.inv.total - L.inv.paid);
+export function defaultMessage(L: Loaded, sender = "Purgō", greet = "") {
+  const n = greet && greet !== "there" ? greet : "", due = r2(L.inv.total - L.inv.paid);
   return `${n ? `Hi ${n},` : "Hello,"}\n\nThank you for choosing Purgō. Your invoice ${invLabel(L.inv.invoice_no)} for ${gbp(L.inv.total)} is below${due > 0 ? `, ${dueBy(L.inv)}` : ""}.\n\n${due > 0 ? (stripeConfigured() ? "You can pay online by card using the button, or by bank transfer using the details below." : "You can pay by bank transfer using the details below.") + "\n\n" : ""}If you have any questions, give us a call on 07930 877034.\n\nKind regards,\n${sender}`;
 }
 
 // the invoice email's wording: the editable template in Admin → Reminders (invoice_email), else the built-in text
 async function invoiceWording(db: Db, L: Loaded, sender?: string) {
-  const ref = invLabel(L.inv.invoice_no), fallback = { subject: `Your Purgō invoice ${ref}`, message: defaultMessage(L, sender) };
+  const { data: a } = await db.from("accounts").select("id,name,kind").eq("id", L.inv.account_id).maybeSingle();
+  const greet = await greetName(db, a, L.inv.bill_name).catch(() => "");
+  const ref = invLabel(L.inv.invoice_no), fallback = { subject: `Your Purgō invoice ${ref}`, message: defaultMessage(L, sender, greet) };
   try {
     const t = await getTemplate(db, "invoice_email");
     if (!t || !t.body) return fallback;
     const due = r2(L.inv.total - L.inv.paid), biz = await getBusiness(db);
-    const { data: a } = await db.from("accounts").select("name,kind").eq("id", L.inv.account_id).maybeSingle();
-    const vars = { ...businessVars(biz), first_name: firstName(a?.name || L.inv.bill_name, a?.kind, L.inv.bill_name), customer_name: L.inv.bill_name || a?.name || "",
+    const vars = { ...businessVars(biz), first_name: greet, customer_name: L.inv.bill_name || a?.name || "",
       invoice_no: ref, total: gbp(L.inv.total), amount_due: gbp(due), due_date: fmtD(L.inv.due_date), due_text: due > 0 && L.inv.due_date ? `, ${dueBy(L.inv)}` : "",
       how_to_pay: due > 0 ? (stripeConfigured() ? "You can pay online by card using the button, or by bank transfer using the details below." : "You can pay by bank transfer using the details below.") : "" };
     return { subject: fill(t.subject || fallback.subject, vars), message: fill(t.body, vars) };
@@ -432,7 +432,7 @@ async function sendReminders(db: Db, anyHour = false) {
     const useEmail = byEmail && (!t || t.enabled), useSms = !!mob && !!ts && ts.enabled;
     if (!useEmail && !useSms) { await db.from("invoices").update({ reminders_sent: n }).eq("id", i.id); continue; }   // that reminder is switched off
     const left = r2(L.inv.total - L.inv.paid);
-    const vars = { ...B, first_name: firstName(acc.name || L.inv.bill_name, acc.kind, L.inv.bill_name), customer_name: L.inv.bill_name || acc.name || "",
+    const vars = { ...B, first_name: await greetName(db, { id: L.inv.account_id, name: acc.name, kind: acc.kind }, L.inv.bill_name), customer_name: L.inv.bill_name || acc.name || "",
       invoice_no: invLabel(L.inv.invoice_no), amount_due: gbp(left), total: gbp(L.inv.total), work_date: fmtD(work), due_date: fmtD(L.inv.due_date),
       how_to_pay: stripeConfigured() ? "You can pay by card using the button below, or by bank transfer using the details below." : "You can pay by bank transfer using the details below.",
       pay_link: `${PORTAL()}/i?t=${L.inv.share_token}` };
