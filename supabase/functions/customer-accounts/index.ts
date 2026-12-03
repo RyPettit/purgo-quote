@@ -49,7 +49,8 @@ async function setupLink(db: any, userId: string, purpose: "welcome" | "reset") 
 }
 
 // the welcome email (or a new-password email), from the editable templates in Admin → Reminders
-async function sendPortalEmail(db: any, o: { key: "portal_welcome" | "portal_password"; userId: string; email: string; name: string; acc: string; invitedBy: string; newLogin: boolean }) {
+// invitedBy: who the email says invited them (the business itself when Purgō adds them, or their colleague); by: who pressed the button, for the log
+async function sendPortalEmail(db: any, o: { key: "portal_welcome" | "portal_password"; userId: string; email: string; name: string; acc: string; invitedBy: string; by?: string; newLogin: boolean }) {
   const { data: ac } = await db.from("accounts").select("id,name").eq("id", o.acc).maybeSingle();
   const company = ac?.name || "your";
   // greet the person it goes to: their own name, or the account contact with that email, else the company name
@@ -73,7 +74,7 @@ async function sendPortalEmail(db: any, o: { key: "portal_welcome" | "portal_pas
     const sent = await trySend(db, { fromName: biz.trading_name || "Purgō", to: [o.email], subject, html: simpleHtml(body.split(/\n{2,}/), button), text: `${body}\n\n${button.text}: ${button.url}` });
     emailed = !!sent;
     if (sent && ac) await db.from("account_comms").insert({ account_id: ac.id, kind: "email", direction: "out", subject, body: body.slice(0, 6000),
-      from_addr: sent.from, to_addr: o.email, message_id: sent.id, thread_id: sent.threadId, created_by_name: o.invitedBy, meta: { via: "gmail", portal: o.key } });
+      from_addr: sent.from, to_addr: o.email, message_id: sent.id, thread_id: sent.threadId, created_by_name: o.by || o.invitedBy, meta: { via: "gmail", portal: o.key } });
   } catch (e) { console.error("portal email", (e as Error).message); }
   // if email isn't working, the link comes back so whoever pressed the button can pass it on privately
   return { emailed, link: emailed ? null : link };
@@ -232,7 +233,7 @@ Deno.serve(async (req) => {
       if (L.error) return reply({ error: L.error }, 400);
       const { error: le } = await db.from("account_customers").upsert({ account_id: acc, user_id: L.id, added_by_name: me.name }, { onConflict: "account_id,user_id" });
       if (le) return reply({ error: le.message }, 400);
-      const r = await sendPortalEmail(db, { key: "portal_welcome", userId: L.id, email, name, acc, invitedBy: me.name || (await getBusiness(db)).trading_name || "Purgō", newLogin: L.isNew });
+      const r = await sendPortalEmail(db, { key: "portal_welcome", userId: L.id, email, name, acc, invitedBy: (await getBusiness(db)).trading_name || "Purgō", by: me.name, newLogin: L.isNew });
       return reply({ ok: true, userId: L.id, existing: !L.isNew, emailed: r.emailed, link: r.link });
     }
 
@@ -242,7 +243,7 @@ Deno.serve(async (req) => {
       const { data: on } = await db.from("account_customers").select("user_id").eq("account_id", acc).eq("user_id", p.id).maybeSingle();
       if (!on) return reply({ error: "That login isn't on this account." }, 400);
       if (!p.active) await db.from("profiles").update({ active: true }).eq("id", p.id);
-      const r = await sendPortalEmail(db, { key: "portal_password", userId: p.id, email: p.email, name: p.name || "", acc, invitedBy: me.name || "", newLogin: false });
+      const r = await sendPortalEmail(db, { key: "portal_password", userId: p.id, email: p.email, name: p.name || "", acc, invitedBy: (await getBusiness(db)).trading_name || "Purgō", by: me.name, newLogin: false });
       return reply({ ok: true, emailed: r.emailed, link: r.link });
     }
 
