@@ -24,6 +24,8 @@ const MAIL = (()=>{
   }
   const firstName = s => { const n = String(s||'').trim(); if(!n || /\b(ltd|limited|plc|llp|management|properties|lettings|services|group|council|school|church)\b/i.test(n)) return ''; return n.split(/\s+/)[0]; };
   const hello = n => n ? `Hi ${n},` : 'Hello,';
+  // one person's greeting name: "Phillipa" from "Phillipa Fox", "Mrs Jones" kept whole
+  const personName = s => { const n = String(s||'').trim().replace(/\s+/g,' '); if(!n) return ''; return /^(mr|mrs|ms|miss|mx|dr|prof|sir|lady|lord|rev)\.?\s/i.test(n) ? n : firstName(n); };
   const signoff = () => `Kind regards,\n${(ME && ME.name) || 'Purgō'}`;
   // Purgō's email signature (brand/email-signature.html); the logo is hosted on the Portal so email apps show it
   const SIG_HTML = `<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;max-width:560px;font-family:Calibri,Arial,Helvetica,sans-serif;margin-top:18px"><tr><td colspan="3" style="height:4px;line-height:4px;font-size:0;background:#132F47;background-image:linear-gradient(90deg,#132F47 0%,#132F47 55%,#326986 80%,#6DA7C4 100%);">&nbsp;</td></tr><tr><td colspan="3" style="height:14px;line-height:14px;font-size:0;">&nbsp;</td></tr><tr><td valign="middle" style="padding-right:18px;"><a href="https://www.purgo-clean.com" style="text-decoration:none;"><img src="https://portal.purgo-clean.com/brand/email-logo.png" width="172" height="48" alt="Purgō" style="display:block;border:0;width:172px;height:48px;"></a></td><td style="width:1px;background:#C6E1EF;font-size:0;">&nbsp;</td><td valign="middle" style="padding-left:18px;font-family:Calibri,Arial,Helvetica,sans-serif;font-size:13px;line-height:19px;color:#132F47;"><div style="font-size:10px;letter-spacing:1.5px;font-weight:bold;color:#326986;">EXTERIOR CLEANING SPECIALISTS</div><div><span style="color:#6DA7C4;">T</span>&nbsp; <a href="tel:+447930877034" style="color:#132F47;text-decoration:none;font-weight:bold;">07930 877034</a></div><div><span style="color:#6DA7C4;">E</span>&nbsp; <a href="mailto:hello@purgo-clean.com" style="color:#132F47;text-decoration:none;">hello@purgo-clean.com</a></div><div><span style="color:#6DA7C4;">W</span>&nbsp; <a href="https://www.purgo-clean.com" style="color:#132F47;text-decoration:none;">www.purgo-clean.com</a></div><div style="color:#326986;">Serving Hull &amp; East Yorkshire</div></td></tr><tr><td colspan="3" style="height:14px;line-height:14px;font-size:0;">&nbsp;</td></tr><tr><td colspan="3" style="border-top:1px solid #C6E1EF;padding-top:10px;font-family:Calibri,Arial,Helvetica,sans-serif;font-size:10px;letter-spacing:1px;color:#132F47;">GUTTER CLEANING <span style="color:#6DA7C4;">&nbsp;•&nbsp;</span> ROOF CLEANING <span style="color:#6DA7C4;">&nbsp;•&nbsp;</span> WINDOW CLEANING <span style="color:#6DA7C4;">&nbsp;•&nbsp;</span> PRESSURE WASHING</td></tr><tr><td colspan="3" style="padding-top:8px;font-family:Calibri,Arial,Helvetica,sans-serif;font-size:10px;line-height:14px;color:#7a8a99;">Purgō Clean Ltd · Registered in England &amp; Wales · Company No. 17451681<br>Registered office: 103 Southfield, Hessle, HU13 0ET</td></tr></table>`;
@@ -105,7 +107,10 @@ const MAIL = (()=>{
       const link = `${location.origin}/q?t=${tok}`;
       const row = (await sb.from('quotes').select('account_id,status,email').eq('id', qid).maybeSingle()).data || {};
       const accountId = quoteAccount || row.account_id || null;
-      const first = firstName($('cust').value);
+      let first = firstName($('cust').value);
+      // a business: the main contact on their account, else the company name in full
+      if(accountId){ const [ac, pc] = await Promise.all([sb.from('accounts').select('name,kind').eq('id', accountId).maybeSingle(), sb.from('account_contacts').select('name').eq('account_id', accountId).eq('is_primary', true).limit(1).maybeSingle()]);
+        if(ac.data && ac.data.kind!=='res') first = personName(pc.data && pc.data.name) || ac.data.name || first; }
       const s = await status();
       const msg = `${hello(first)}\n\nThank you for getting in touch. Your quote ${m.ref} is below${s.connected ? ', with a PDF copy attached' : ''}.\n\nYou can accept it online in a couple of clicks using the button in this email, or just reply to let us know. If you have any questions, give us a call on 07930 877034.\n\n${signoff()}`;
       await compose({
@@ -128,7 +133,7 @@ const MAIL = (()=>{
   /* ---------- email from an account page ---------- */
   function accountTemplates(a, contacts){
     const prim = contacts.find(c=>c.is_primary) || contacts[0];
-    const first = a.kind==='res' ? firstName(a.name) : firstName(prim && prim.name);
+    const first = a.kind==='res' ? firstName(a.name) : (personName(prim && prim.name) || a.name);
     const h = hello(first), sig = signoff();
     return {
       blank:    {label:'Blank message', subject:'Purgō', text:`${h}\n\n\n\n${sig}`},

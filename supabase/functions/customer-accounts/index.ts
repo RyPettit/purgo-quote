@@ -21,7 +21,7 @@
 //   {action:"setPassword", token, password} -> {email}
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { trySend, simpleHtml } from "../_shared/gmail.ts";
-import { getBusiness, getTemplate, businessVars, fill, firstName } from "../_shared/messages.ts";
+import { getBusiness, getTemplate, businessVars, fill, personName } from "../_shared/messages.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -52,9 +52,16 @@ async function setupLink(db: any, userId: string, purpose: "welcome" | "reset") 
 async function sendPortalEmail(db: any, o: { key: "portal_welcome" | "portal_password"; userId: string; email: string; name: string; acc: string; invitedBy: string; newLogin: boolean }) {
   const { data: ac } = await db.from("accounts").select("id,name").eq("id", o.acc).maybeSingle();
   const company = ac?.name || "your";
+  // greet the person it goes to: their own name, or the account contact with that email, else the company name
+  let greet = String(o.name || "").trim().toLowerCase() === String(ac?.name || "").trim().toLowerCase() ? "" : personName(o.name);
+  if (!greet && ac) {
+    const { data: cs } = await db.from("account_contacts").select("name,email").eq("account_id", ac.id);
+    greet = personName((cs || []).find((c: any) => String(c.email || "").trim().toLowerCase() === o.email.toLowerCase())?.name);
+  }
+  greet = greet || ac?.name || "there";
   const link = o.newLogin || o.key === "portal_password" ? await setupLink(db, o.userId, o.key === "portal_welcome" ? "welcome" : "reset") : null;
   const biz = await getBusiness(db), t = await getTemplate(db, o.key);
-  const vars: Record<string, string> = { ...businessVars(biz), first_name: firstName(o.name || "", "res"),
+  const vars: Record<string, string> = { ...businessVars(biz), first_name: greet,
     customer_name: o.name || "", company, email: o.email, invited_by: o.invitedBy, link: link || portalUrl(), portal: portalUrl(),
     login_text: link ? `To get started, choose your own password using the button below. Your login email is ${o.email}. The link works for ${LINK_DAYS} days; after that, use "Forgotten your password?" on the sign-in page.`
                      : `You already have a ${biz.trading_name || "Purgō"} login, so just sign in at ${portalUrl()} with ${o.email} and your usual password.` };
