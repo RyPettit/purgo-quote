@@ -200,7 +200,10 @@ const PORTFOLIO = (()=>{
   /* ---------- rendering: list ---------- */
   async function onShow(){
     if(!navigator.onLine){ root().innerHTML = `<div class="viewbar"><div><h2 class="vtitle">Portfolios</h2></div></div><section class="card"><p class="note w">Portfolios need a connection. They'll open when you're back online.</p></section>`; return; }
-    if(cur){ render(); return; }
+    if(cur){ render();
+      // back from the quote tool or an account: pick up quotes, jobs and requests made since
+      const was = cur.id; cur._reqs = null; loadPJobs().then(()=>{ if(cur && cur.id===was && !$('view-portfolio').hidden) render(); }).catch(()=>{});
+      return; }
     root().innerHTML = `<section class="card"><p class="hint">Loading portfolios…</p></section>`;
     try{ await loadList(); }catch(e){ root().innerHTML = `<section class="card"><p class="note b">Could not load portfolios: ${esc(e.message||e)}</p></section>`; return; }
     let last = null; try{ last = sessionStorage.getItem('pfCur'); }catch(e){}
@@ -642,7 +645,7 @@ const PORTFOLIO = (()=>{
     };
     const nj = $('pfNewJob'); if(nj) nj.onclick = ()=>{
       if(!needAcc() || typeof JOBS==='undefined') return;
-      JOBS.startForProperty({line:s.address||s.name||'', postcode:s.postcode||'', title:'', notes:s.data.accessNotes||'', portfolio_site_id:s.id, service:'gutters'});
+      JOBS.startForProperty(cur.account_id, {line:s.address||s.name||'', postcode:s.postcode||'', title:'', notes:s.data.accessNotes||'', portfolio_site_id:s.id, service:'gutters'});
       toAcc('jobs');
     };
     document.querySelectorAll('[data-pfjob]').forEach(b=> b.onclick = ()=> toAcc('jobs'));

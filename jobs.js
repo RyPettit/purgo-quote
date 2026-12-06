@@ -616,6 +616,7 @@ const JOBS = (()=>{
     </div>`;
   }
   function accountHTML(d){
+    if(pendingProp && pendingProp.acc===d.acc.id){ acc.editing = 'new'; acc.prefill = pendingProp.p; acc.bookFor = null; pendingProp = null; }
     const J = d.jobsData || {jobs:[], visits:[]};
     const up = J.visits.filter(v=>v.status==='booked').sort((a,b)=>(a.date+(a.start_time||'')).localeCompare(b.date+(b.start_time||'')));
     const past = J.visits.filter(v=>v.status!=='booked');
@@ -703,8 +704,8 @@ const JOBS = (()=>{
   function startFromQuote(qt, names, withFixed){ acc.editing = 'new'; acc.prefill = prefillFromQuote(qt, names, withFixed); acc.bookFor = null; }
   // a new job for a portfolio property: the account page opens next (which resets), so it's held until then
   let pendingProp = null;
-  function startForProperty(p){ pendingProp = p; }
-  function resetAccount(){ acc = {editing:pendingProp ? 'new' : null, prefill:pendingProp, bookFor:null}; pendingProp = null; moving = null; }
+  function startForProperty(accId, p){ pendingProp = {acc:accId, p}; }
+  function resetAccount(){ acc = {editing:null, prefill:null, bookFor:null}; moving = null; }
 
   return {onShow, refresh, loadAccount, accountHTML, wireAccount, startFromQuote, startForProperty, resetAccount, kick,
     reset:()=>{ loaded = false; cals = []; rounds = []; jobs = []; visits = []; openRound = null; sel.clear(); }};

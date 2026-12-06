@@ -1443,7 +1443,7 @@ function buildRecord(o, ref){
   if(quoteAccount) rec.account_id = quoteAccount;
   rec.portfolio_site_id = quoteSite || null;
   const addr = {key:slug(normPc(pc)+'-'+line), line, postcode:pc, customer:rec.customer, phone:rec.phone, email:rec.email, notes:$('jobNotes').value.trim(), lat:loc?loc.lat:null, lng:loc?loc.lng:null, last_quoted:now};
-  if(quoteAccount && !quoteSite) addr.account_id = quoteAccount;   // portfolio properties live on the portfolio, not the account's site list
+  if(quoteAccount) addr.account_id = quoteAccount;
   const costs = ROLE==='admin' ? costRecord(o) : null;
   return {rec, addr, costs};
 }
@@ -1451,7 +1451,8 @@ function costRecord(o){ return {cost_total:round2(o.costTotal), profit:round2(o.
 async function pushQuote(rec, addr, costs){
   const {data, error} = await sb.from('quotes').upsert(rec, {onConflict:'ref'}).select('id,quote_no,account_id').single();
   if(error) throw error;
-  if(addr.line || addr.postcode) await sb.from('addresses').upsert(data.account_id && !rec.portfolio_site_id ? Object.assign({}, addr, {account_id:addr.account_id||data.account_id}) : addr, {onConflict:'key'});
+  // portfolio properties live on the portfolio, so they're kept out of the account's site list
+  if((addr.line || addr.postcode) && !rec.portfolio_site_id) await sb.from('addresses').upsert(data.account_id ? Object.assign({}, addr, {account_id:addr.account_id||data.account_id}) : addr, {onConflict:'key'});
   if(costs){ const r = await sb.from('quote_costs').upsert(Object.assign({quote_id:data.id}, costs)); if(r.error) throw r.error; }
   return data;
 }
