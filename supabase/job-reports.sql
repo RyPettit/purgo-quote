@@ -202,7 +202,9 @@ begin
                     'report', case when j.report_shared then j.report end,
                     'photos', coalesce((select jsonb_agg(jsonb_build_object('path', ph.path, 'kind', ph.kind, 'caption', ph.caption, 'name', ph.name, 'bucket', 'visit-photos') order by ph.created_at)
                                         from visit_photos ph where ph.job_id = j.id and ph.report_id is null and ph.share), '[]'::jsonb)) order by j.created_at)
-                  from jobs j where j.portfolio_site_id = s.id and j.status <> 'ended'), '[]'::jsonb),
+                  from jobs j where j.portfolio_site_id = s.id
+                    and (j.status <> 'ended' or exists (select 1 from jsonb_each_text(j.report) e where trim(e.value) <> '')
+                         or exists (select 1 from visit_photos ph where ph.job_id = j.id and ph.report_id is null and ph.share))), '[]'::jsonb),
         -- finished job reports, filed into the property's work history
         'reports', coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'done', r.done_on, 'service', r.service, 'report', r.report,
                     'photos', coalesce((select jsonb_agg(jsonb_build_object('path', ph.path, 'kind', ph.kind, 'caption', ph.caption, 'name', ph.name, 'bucket', 'visit-photos') order by ph.created_at)

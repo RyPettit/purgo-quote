@@ -619,7 +619,7 @@ const PORTFOLIO = (()=>{
   const repState = j => { const r = j.report||{}, has = ['work','issues','recommend','condition'].some(k=>r[k]), ph = pwork.photos[j.id] || {n:0, shared:0};
     return `Report: ${has ? (j.report_shared ? '<b>written, customer sees it</b>' : 'written, not shown to the customer') : 'not started'} · ${ph.n} photo${ph.n===1?'':'s'}${ph.n?` (${ph.shared} shown)`:''}`; };
   function workCard(s){
-    const Q = pwork.quotes[s.id]||[], J = (pwork.jobs[s.id]||[]).filter(j=>j.status!=='ended'), pfl = pfQuoteLine(s);
+    const Q = pwork.quotes[s.id]||[], J = (pwork.jobs[s.id]||[]).slice().sort((a,b)=>(a.status==='ended')-(b.status==='ended')), pfl = pfQuoteLine(s);
     const qSt = x => x.status==='sent' && x.valid_until && x.valid_until < ukDay() ? (x.requote_at ? ['Update asked','sent'] : ['Expired','declined']) : [(QSTL[x.status]||[x.status])[0], x.status];
     const reqs = (cur._reqs||[]).filter(r=>r.site_id===s.id && r.status==='open');
     return `<section class="card pf-work"><div class="pf-maphead"><h3 style="margin:0">Quotes</h3><button class="btn sm pri" type="button" id="pfNewQuote">New quote</button></div>
@@ -628,7 +628,7 @@ const PORTFOLIO = (()=>{
           : '<p class="hint" style="margin:8px 0 0">No quotes for this property yet.</p>'}
       </section>
       <section class="card pf-work"><div class="pf-maphead"><h3 style="margin:0">Jobs &amp; bookings</h3><button class="btn sm pri" type="button" id="pfNewJob">New job</button></div>
-        ${J.length ? `<div class="qlist" style="margin-top:8px">${J.map(j=>{ const n = pwork.next[j.id], l = pwork.last[j.id]; return `<div class="qitem"><div class="m"><b>JB-${j.job_no} · ${esc(SVCL[j.service]||j.service)}</b><small>${esc(howOften(j))}${j.title?' · '+esc(j.title):''}</small><small>${n ? `<b>Booked ${fmtD(n.date)}${n.start_time?' at '+String(n.start_time).slice(0,5):''}</b>` : j.status==='paused' ? 'Paused' : `Not booked${j.next_due?' · due '+fmtD(j.next_due):''}`}${l?` · last done ${fmtD(l)}`:''}</small></div><small>${repState(j)}</small></div><span class="pill ${j.status==='active'?'accepted':'draft'}">${j.status==='active'?'Active':'Paused'}</span><div class="v">${gbp(+j.price||0)}</div><div class="qacts"><button class="btn sm pri" type="button" data-pfrep="${j.id}">Report &amp; photos</button><button class="btn sm" type="button" data-pfjob="${j.id}">Open</button></div></div>`; }).join('')}</div>`
+        ${J.length ? `<div class="qlist" style="margin-top:8px">${J.map(j=>{ const n = pwork.next[j.id], l = pwork.last[j.id]; return `<div class="qitem"><div class="m"><b>JB-${j.job_no} · ${esc(SVCL[j.service]||j.service)}</b><small>${esc(howOften(j))}${j.title?' · '+esc(j.title):''}</small><small>${n ? `<b>Booked ${fmtD(n.date)}${n.start_time?' at '+String(n.start_time).slice(0,5):''}</b>` : j.status==='paused' ? 'Paused' : j.status==='ended' ? 'Finished' : `Not booked${j.next_due?' · due '+fmtD(j.next_due):''}`}${l?` · last done ${fmtD(l)}`:''}</small></div><small>${repState(j)}</small></div><span class="pill ${j.status==='active'?'accepted':'draft'}">${j.status==='active'?'Active':j.status==='ended'?'Finished':'Paused'}</span><div class="v">${gbp(+j.price||0)}</div><div class="qacts"><button class="btn sm pri" type="button" data-pfrep="${j.id}">Report &amp; photos</button><button class="btn sm" type="button" data-pfjob="${j.id}">Open</button></div></div>`; }).join('')}</div>`
           : '<p class="hint" style="margin:8px 0 0">No jobs for this property yet. Make one here, or from an accepted quote.</p>'}
       </section>`;
   }
