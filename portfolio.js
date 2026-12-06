@@ -36,6 +36,7 @@ const PORTFOLIO = (()=>{
   const DEF_SET = {quoteRef:'', freq:'once', crew:2, discPct:10, discMin:20, vat:true, rams:true, mewpDay:0, showPhotos:true, showAccess:true, onlyReviewed:false, intro:'', validDays:30, condHeavy:true};
 
   let list = [], cur = null, sites = {}, tab = 'summary', siteId = null, loaded = false, visits = [];
+  let pjobs = {}, mkOpen = false, mkAcc = null;   // the job made for each accepted property (supabase/portfolio-jobs.sql)
   let sortKey = 'ref', sortDir = 1, filterStatus = '', search = '', armed = 'site';
   const urls = {}; let urlsAt = 0;
   const pending = {}, chains = {};
@@ -150,6 +151,7 @@ const PORTFOLIO = (()=>{
     p._was = {client:p.client, contact:p.contact, email:p.email};
     cur = p; sites = {}; (data||[]).forEach(s=>{ siteData(s); sites[s.id] = s; });
     { const v = await sb.from('portfolio_visits').select('*').eq('portfolio_id', id).order('done_on', {ascending:false}); visits = v.error ? [] : (v.data||[]); }
+    await loadPJobs(); mkOpen = false; mkAcc = null;
     try{ sessionStorage.setItem('pfCur', id); }catch(e){}
     await signAll();
     tab = wantTab || 'summary'; wantTab = null; siteId = null; render();
@@ -242,6 +244,71 @@ const PORTFOLIO = (()=>{
   const statusOf = k => STATUSES.find(s=>s[0]===k) || STATUSES[0];
   const opt = (arr, val, ph) => `<option value="">${ph||'Select…'}</option>` + arr.map(o=>{ const [v,l] = Array.isArray(o)?o:[o,o]; return `<option value="${esc(v)}" ${String(val)===String(v)?'selected':''}>${esc(l)}</option>`; }).join('');
 
+  /* ---------- accepted properties → jobs (supabase/portfolio-jobs.sql) ---------- */
+  async function loadPJobs(){
+    pjobs = {};
+    if(!cur || !cur.account_id) return;
+    const {data} = await sb.from('jobs').select('id,job_no,status,price,portfolio_site_id').eq('account_id', cur.account_id).not('portfolio_site_id', 'is', null);
+    (data||[]).forEach(j=>{ const o = pjobs[j.portfolio_site_id]; if(!o || (o.status==='ended' && j.status!=='ended') || j.job_no > o.job_no && j.status!=='ended') pjobs[j.portfolio_site_id] = j; });
+  }
+  const liveJob = sid => { const j = pjobs[sid]; return j && j.status!=='ended' ? j : null; };
+  const FREQ_WEEKS = {once:'', annual:'52', biannual:'26', quarterly:'13'};
+  function acceptedCard(){
+    const acc = Object.values(sites).filter(x=>x.accepted_at && !isGroup(x));
+    if(!acc.length) return '';
+    const todo = acc.filter(x=>!liveJob(x.id)).sort((a,b)=>num(a.ref)-num(b.ref)), made = acc.length - todo.length;
+    const by = [...new Set(acc.map(x=>x.accepted_by_name).filter(Boolean))].join(', ');
+    const items = (cur.customer_quote && Array.isArray(cur.customer_quote.items)) ? cur.customer_quote.items : [];
+    const itemOf = id => items.find(i=>i.id===id) || {};
+    const ratioOf = id => { const a = (mkAcc||[]).filter(a=>(a.site_ids||[]).includes(id)).pop(); return a && +a.sub > 0 ? 1 - (+a.disc)/(+a.sub) : 1; };
+    const priceOf = x => Math.round((+itemOf(x.id).price || 0) * ratioOf(x.id) * 100) / 100;
+    const head = `<div class="svc-head"><div><h2 style="margin:0">Accepted work</h2>
+        <p class="hint" style="margin:4px 0 0">${acc.length} propert${acc.length===1?'y':'ies'} accepted${by?' by '+esc(by):''} · ${made} made into jobs${todo.length?` · <b>${todo.length} still to make into jobs</b>`:' · all done'}</p></div>
+        <div class="vb-actions">${todo.length && !mkOpen ? `<button class="btn pri" type="button" id="pfMkOpen">Make ${todo.length} job${todo.length===1?'':'s'}</button>` : ''}${made && cur.account_id ? `<button class="btn" type="button" id="pfMkJobs">Book them on the account</button>` : ''}</div></div>`;
+    if(!mkOpen || !todo.length) return `<section class="card pf-acc">${head}</section>`;
+    const st = S(), wk = FREQ_WEEKS[st.freq] ?? '';
+    return `<section class="card pf-acc">${head}
+      ${!cur.account_id ? '<p class="note w">Link this portfolio to the customer account first (account page → Portfolios), so the jobs go on their account.</p>' : `
+      <p class="hint">Each property becomes its own job on ${esc(cur.client||'the customer')}'s account, at the price they accepted${mkAcc && mkAcc.some(a=>+a.disc>0)?' (less the portfolio discount they accepted at)':''}, ready to book in Jobs. Once it's a job, booking and completing the visit updates the property here and in the customer's portal.</p>
+      <div class="fields" style="margin:10px 0">
+        <label class="f">Service<select id="mkSvc">${Object.entries(SVC_LABEL).concat([['other','Other work']]).map(([k,l])=>`<option value="${k}" ${k===(cur.service||'gutters')?'selected':''}>${esc(l)}</option>`).join('')}</select></label>
+        <label class="f">How often<select id="mkFreq"><option value="">One-off</option>${[['13','Every 13 weeks (quarterly)'],['26','Every 26 weeks (twice a year)'],['52','Every 52 weeks (yearly)']].map(([v,l])=>`<option value="${v}" ${v===wk?'selected':''}>${l}</option>`).join('')}</select></label>
+      </div>
+      <div class="pf-tbl"><table><thead><tr><th><input type="checkbox" id="mkAll" checked></th><th class="r">#</th><th>Property</th><th>Accepted</th><th class="r">Time on site</th><th class="r">Job price</th></tr></thead>
+        <tbody>${todo.map(x=>{ const c = calc(x); return `<tr><td><input type="checkbox" data-mk="${x.id}" checked></td><td class="r">${esc(refOf(x))}</td><td><b>${esc(x.name||x.address)}</b><small>${esc([x.address!==x.name?x.address:'', x.postcode].filter(Boolean).join(', '))}</small></td>
+          <td><small>${fmtD(x.accepted_at)}${x.accepted_by_name?' · '+esc(x.accepted_by_name):''}</small></td><td class="r">${c.hrs?c.hrs.toFixed(1)+' h':'–'}</td><td class="r"><b>${gbp(priceOf(x))}</b>${ratioOf(x.id)<1?`<small>${gbp(+itemOf(x.id).price||0)} less ${Math.round((1-ratioOf(x.id))*100)}%</small>`:''}</td></tr>`; }).join('')}</tbody></table></div>
+      <div class="pf-tools" style="margin-top:10px"><span class="hint" style="flex:1;margin:0" id="mkSum"></span><button class="btn" type="button" id="mkCancel">Cancel</button><button class="btn pri" type="button" id="mkGo">Make jobs</button></div>`}
+    </section>`;
+  }
+  function bindAccepted(){
+    const op = $('pfMkOpen'); if(op) op.onclick = async ()=>{
+      op.disabled = true;
+      const {data} = await sb.from('portfolio_acceptances').select('site_ids,sub,disc,created_at').eq('portfolio_id', cur.id).order('created_at');
+      mkAcc = data || []; mkOpen = true; render();
+    };
+    const bk = $('pfMkJobs'); if(bk) bk.onclick = ()=>{ try{ sessionStorage.setItem('acTab', JSON.stringify({id:cur.account_id, tab:'jobs'})); }catch(e){} if(typeof ACCOUNTS!=='undefined') ACCOUNTS.open(cur.account_id); };
+    const cx = $('mkCancel'); if(cx) cx.onclick = ()=>{ mkOpen = false; render(); };
+    const boxes = () => [...root().querySelectorAll('[data-mk]')];
+    const sum = () => { const n = boxes().filter(b=>b.checked).length, el = $('mkSum'), go = $('mkGo'); if(el) el.textContent = `${n} selected`; if(go){ go.disabled = !n; go.textContent = `Make ${n} job${n===1?'':'s'}`; } };
+    const all = $('mkAll'); if(all) all.onchange = ()=>{ boxes().forEach(b=>b.checked = all.checked); sum(); };
+    boxes().forEach(b=> b.onchange = sum); sum();
+    const go = $('mkGo'); if(go) go.onclick = async ()=>{
+      const ids = boxes().filter(b=>b.checked).map(b=>b.dataset.mk);
+      if(!ids.length) return;
+      const freq = $('mkFreq').value;
+      const payload = ids.map(id=>{ const x = sites[id], d = x.data, ci = x.customer_info || {};
+        const access = ACCESS.filter(a=>d.access && d.access[a[0]]).map(a=>a[1].split(' –')[0]);
+        const notes = [access.length ? 'Access: ' + access.join(', ') : '', ci.access ? 'Customer says: ' + ci.access : '', ci.site_contact ? `Site contact: ${ci.site_contact}${ci.site_phone?' '+ci.site_phone:''}` : '', `Portfolio ${cur.name}, property ${refOf(x)}`].filter(Boolean).join('\n');
+        return {id, minutes: Math.max(15, Math.round((calc(x).hrs || 1) * 60)), notes}; });
+      go.disabled = true; go.textContent = 'Making jobs…';
+      const {data, error} = await sb.rpc('portfolio_make_jobs', {pid:cur.id, p_sites:payload, p:{service:$('mkSvc').value, weeks:freq}});
+      if(error){ flash('Not made: ' + error.message); go.disabled = false; sum(); return; }
+      const n = (data && data.made || []).length;
+      await loadPJobs(); mkOpen = false; render();
+      flash(n ? `${n} job${n===1?'':'s'} made – book them on the account or in Jobs` : 'Those properties already have jobs');
+    };
+  }
+
   function renderSummary(box, P){
     const all = P.all;
     if(!all.length){ box.innerHTML = `<section class="card"><h2>No properties yet</h2><p class="hint">Paste the addresses under Settings & import.</p><div style="margin-top:10px"><button class="btn pri" type="button" id="pfGoImp">Import addresses</button></div></section>`; $('pfGoImp').onclick = ()=>{ tab='settings'; render(); }; return; }
@@ -251,7 +318,7 @@ const PORTFOLIO = (()=>{
     const key = {ref:s=>num(s.ref)+(parentOf(s)?num(s.data.sub)/1000:0), name:s=>(s.name||s.address||'').toLowerCase(), type:s=>s.data.type||'', storeys:s=>num(s.data.storeys), len:s=>totalLen(s.data), status:s=>STATUSES.findIndex(x=>x[0]===s.data.status), job:s=>JOB_ST.findIndex(x=>x[0]===s.data.job.status)+(s.data.job.done||s.data.job.booked||''), price:s=>calc(s).price, hrs:s=>calc(s).hrs};
     if(key[sortKey] && !(sortKey==='ref' && sortDir===1)) rows.sort((a,b)=>{ const x = key[sortKey](a), y = key[sortKey](b); return (x>y?1:x<y?-1:0)*sortDir; });   // # ascending keeps subsections under their group
     const th = (k,l,c='') => `<th class="${c}" ${k?`data-sort="${k}"`:''}>${l}${sortKey===k?(sortDir>0?' ▲':' ▼'):''}</th>`;
-    box.innerHTML = `
+    box.innerHTML = `${acceptedCard()}
     <div class="pf-stats">
       <div class="stat"><span>Properties</span><b>${all.filter(x=>!isGroup(x)).length} <small>${P.priced.length} priced</small></b></div>
       <div class="stat"><span>Ready to quote</span><b>${counts.ready||0}</b></div>
@@ -288,7 +355,7 @@ const PORTFOLIO = (()=>{
           <td><div class="pf-badges">${acc.length?acc.map(a=>`<span class="pf-b ${a[0]==='mewp'||a[0]==='tower'?'bad':'warn'}">${esc(a[1].split(' –')[0].split(' /')[0].split(' (')[0])}</span>`).join(''):'<span class="pf-b ok">None noted</span>'}</div>${d.accessNotes?`<small>${esc(d.accessNotes.slice(0,70))}</small>`:''}</td>
           <td>${esc(d.method)||'–'}</td><td>${cond&&d.condition!=='unknown'?esc(cond[1].split(' –')[0]):'–'}</td>
           <td><span class="pf-st"><i style="background:${st[2]}"></i>${st[1]}</span></td>
-          <td><span class="pf-st"><i style="background:${jobOf(d.job.status)[2]}"></i>${jobOf(d.job.status)[1]}</span>${d.job.status==='done'&&d.job.done?`<small>${fmtD(d.job.done)}</small>`:d.job.status==='booked'&&d.job.booked?`<small>${fmtD(d.job.booked)}</small>`:''}${s.photos.job.length?`<small>${s.photos.job.length} photo${s.photos.job.length>1?'s':''} · ${s.photos.job.filter(p=>p.share).length} shared</small>`:''}</td>
+          <td><span class="pf-st"><i style="background:${jobOf(d.job.status)[2]}"></i>${jobOf(d.job.status)[1]}</span>${liveJob(s.id)?`<small>JB-${liveJob(s.id).job_no}</small>`:''}${d.job.status==='done'&&d.job.done?`<small>${fmtD(d.job.done)}</small>`:d.job.status==='booked'&&d.job.booked?`<small>${fmtD(d.job.booked)}</small>`:''}${s.photos.job.length?`<small>${s.photos.job.length} photo${s.photos.job.length>1?'s':''} · ${s.photos.job.filter(p=>p.share).length} shared</small>`:''}</td>
           <td><div class="pf-badges">${iss.length?iss.map(i=>`<span class="pf-b">${esc(i)}</span>`).join(''):'<span class="pf-b ok">Complete</span>'}</div></td>
           <td class="r">${c.hrs?c.hrs.toFixed(1):'–'}</td><td class="r"><b>${c.price?gbp0(c.price):'–'}</b></td></tr>`; }).join('')}</tbody>
         <tfoot><tr><td></td><td></td><td>${rows.length} shown</td><td></td><td></td><td class="r">${Math.round(rows.filter(x=>!isGroup(x)).reduce((a,s)=>a+totalLen(s.data),0))}</td><td class="r">${rows.reduce((a,s)=>a+num(s.data.downpipes),0)}</td><td colspan="6"></td><td class="r">${rows.reduce((a,s)=>a+calc(s).hrs,0).toFixed(1)}</td><td class="r">${gbp0(rows.filter(incl).reduce((a,s)=>a+calc(s).price,0))}</td></tr></tfoot>
@@ -300,6 +367,7 @@ const PORTFOLIO = (()=>{
     box.querySelectorAll('tbody tr[data-id]').forEach(r=> r.onclick = ()=>{ siteId = r.dataset.id; tab = 'site'; render(); window.scrollTo(0,0); });
     $('pfAdd').onclick = addSite;
     $('pfCsv').onclick = copyCsv;
+    bindAccepted();
   }
   async function addSite(){
     const ref = Math.max(0, ...Object.values(sites).filter(x=>!parentOf(x)).map(s=>num(s.ref))) + 1;
@@ -415,6 +483,7 @@ const PORTFOLIO = (()=>{
       <dl class="enq-dl pf-cinfo">${ck.map(k=>`<dt>${esc(FLD[k])}</dt><dd>${esc(ci[k])}</dd>`).join('')}</dl>${ci.updated_at?`<p class="hint" style="margin:6px 0 0">Updated ${fmtD(ci.updated_at)}${ci.updated_by?' by '+esc(ci.updated_by):''} in their login.</p>`:''}</section>`);
     bindSite(s);
     bindHistory(s);
+    const oj = $('pfOpenJob'); if(oj) oj.onclick = ()=>{ try{ sessionStorage.setItem('acTab', JSON.stringify({id:cur.account_id, tab:'jobs'})); }catch(e){} if(typeof ACCOUNTS!=='undefined') ACCOUNTS.open(cur.account_id); };
     bindSubs(s);
     liveViews(s);
   }
@@ -486,12 +555,15 @@ const PORTFOLIO = (()=>{
     const stage = st => ph.map((p,ix)=>[p,ix]).filter(([p])=>(p.stage||'after')===st);
     const gal = st => stage(st).map(([p,ix])=>`<div class="pf-ph ${p.share?'shared':''}"><span class="pf-stage">${st==='before'?'Before':'After'}</span><img src="${esc(src(p))}" data-full="${esc(p.path)}" alt="" loading="lazy">${shareBtn(p, `data-sharej="${ix}"`)}<button type="button" class="pf-rm" data-rmj="${ix}" title="Remove photo">×</button><input data-capj="${ix}" value="${esc(p.caption)}" placeholder="Caption (customer sees this)…"></div>`).join('');
     return `<section class="card pf-job"><div class="pf-maphead"><h3 style="margin:0">Job &amp; customer report</h3><span class="pf-st"><i style="background:${js[2]}"></i>${js[1]}</span></div>
+      ${liveJob(s.id) ? `<div class="pf-linked"><p style="margin:10px 0 0"><b>Job JB-${liveJob(s.id).job_no}</b> · ${gbp(+liveJob(s.id).price)}${j.status==='booked'&&j.booked?` · booked for ${fmtD(j.booked)}`:j.done&&j.status!=='booked'?` · ${j.status==='noaccess'?'no access':'done'} ${fmtD(j.done)}`:' · not booked yet'}</p>
+        <p class="hint" style="margin:4px 0 0">Booked and completed through the job (account page or Jobs), and this updates by itself. When the next visit is booked, this one goes into the work history.</p>
+        <div class="pf-tools" style="margin-top:8px"><span style="flex:1"></span><button class="btn sm" type="button" id="pfOpenJob">Open the job on the account</button></div></div>` : `
       <div class="fields" style="margin-top:10px">
         <label class="f">Job status<select data-j="status">${JOB_ST.map(x=>`<option value="${x[0]}" ${x[0]===(j.status||'')?'selected':''}>${x[1]}</option>`).join('')}</select></label>
         <label class="f">Booked for<input type="date" data-j="booked" value="${esc(j.booked)}"></label>
         <label class="f">Completed on<input type="date" data-j="done" value="${esc(j.done)}"></label>
         ${j.status==='noaccess'?`<label class="f wide">Why we couldn't access (customer sees this)<input data-j="reason" value="${esc(j.reason)}" placeholder="e.g. Cars parked under the rear gutters, gate locked"></label>`:''}
-      </div>
+      </div>`}
       <h4 class="pf-h4">Report</h4>
       <label class="f">Work carried out<textarea data-jr="work" rows="2" placeholder="${esc(WORK_DEFAULT)}">${esc(r.work)}</textarea></label>
       <div class="fields" style="margin-top:8px"><label class="f">Gutter condition found<select data-jr="condition">${opt(CONDITIONS.filter(c=>c[0]!=='unknown'), r.condition, '–')}</select></label></div>
@@ -504,7 +576,7 @@ const PORTFOLIO = (()=>{
       <h4 class="pf-h4">Reports &amp; files <small>PDF or image</small></h4>
       <div class="pf-files">${fl.map((f,ix)=>fileRow(f, `data-sharef="${ix}"`, `data-rmf="${ix}"`)).join('') || '<p class="hint" style="margin:0">None yet.</p>'}</div>
       <div class="pf-lenbar"><button class="btn sm" type="button" data-pick="file">+ Add file</button></div>
-      ${j.status==='done' || j.status==='noaccess' ? `<div class="pf-next"><div><b>Visit finished?</b><small>Book the next visit with a date after this one and it's saved to the work history for you. Or press this to clear the job now.</small></div><button class="btn pri" type="button" id="pfNextVisit">Start next visit</button></div>` : ''}
+      ${!liveJob(s.id) && (j.status==='done' || j.status==='noaccess') ? `<div class="pf-next"><div><b>Visit finished?</b><small>Book the next visit with a date after this one and it's saved to the work history for you. Or press this to clear the job now.</small></div><button class="btn pri" type="button" id="pfNextVisit">Start next visit</button></div>` : ''}
     </section>
     ${historyCard(s)}`;
   }
@@ -1230,6 +1302,7 @@ const PORTFOLIO = (()=>{
       <section class="card"><h2>Accepted by the customer</h2>
         <p class="hint">${q && Array.isArray(q.items) ? `The customer can accept the whole quote or individual properties in their login, at the prices you shared. ${acceptedN()} of ${q.items.length} properties accepted so far.` : q ? 'The quote was shared before online acceptance existed. Press <b>Share the current quote again</b> so the customer can accept it online.' : 'Share the quote and the customer can accept all of it, or property by property, in their login.'}</p>
         <div id="pfAccList"></div>
+        ${acceptedN() ? `<p class="hint" style="margin:8px 0 0">To turn accepted properties into jobs, use <b>Accepted work</b> on the Summary tab.</p>` : ''}
         ${q && Array.isArray(q.items) ? `<div class="pf-tools" style="margin-top:10px"><span class="hint" style="flex:1;margin:0">Customer said yes by email or phone? Record it here.</span><button class="btn" type="button" id="pfAccRec">Record an acceptance</button></div>` : ''}
       </section>
       <section class="card"><h2>Quote requests</h2>

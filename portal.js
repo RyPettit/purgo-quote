@@ -268,13 +268,13 @@ const PORTAL = (()=>{
     const S = (A.sites||[]).map(x=>({id:x.id, line:x.line, postcode:x.postcode}));
     const key = x => (String(x.line||'').toLowerCase().replace(/\s+/g,' ').trim() + '|' + String(x.postcode||'').toUpperCase().replace(/\s/g,''));
     const byKey = new Map(S.map(x=>[key(x), x]));
-    for(const j of [...(A.jobs||[]), ...(A.visits||[])]){
+    for(const j of [...(A.jobs||[]), ...(A.visits||[]).filter(v=>!v.pf)]){   // portfolio properties stay in the portfolio
       if(j.site && S.some(x=>x.id===j.site)) continue;
       const k = key(j); if(!j.line && !j.postcode) continue;
       if(!byKey.has(k)){ const x = {id:'k:'+k, line:j.line, postcode:j.postcode}; S.push(x); byKey.set(k, x); }
     }
     S.forEach(x=>{ const k = key(x), at = o => (o.site ? o.site===x.id : false) || key(o)===k;
-      x.jobs = (A.jobs||[]).filter(at); x.visits = (A.visits||[]).filter(at); });
+      x.jobs = (A.jobs||[]).filter(at); x.visits = (A.visits||[]).filter(v=>!v.pf).filter(at); });
     return S.sort((a,b)=>String(a.line||'').localeCompare(String(b.line||'')));
   }
   function renderA(){
