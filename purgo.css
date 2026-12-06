@@ -814,3 +814,4 @@ small.fu-next.ok{color:var(--good)!important;font-weight:600}
 .pf-linked{background:rgba(109,167,196,.12);border-radius:10px;padding:2px 12px 10px;margin-top:10px}
 .pt-accept-cta.pt-expired,.pt-acc.pt-expired{border-left:4px solid var(--warn, #d97706)}
 small.fu-next.due{color:var(--bad)!important}
+.pf-ptbl{width:100%;border-collapse:collapse;font-size:.88rem}.pf-ptbl th,.pf-ptbl td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}.pf-ptbl th.r,.pf-ptbl td.r{text-align:right}.pf-ptbl input:not([type=checkbox]){padding:5px 8px;font-size:.85rem;min-width:0;width:100%}.pf-ptbl tr.pf-off td{opacity:.55}

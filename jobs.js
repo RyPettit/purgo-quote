@@ -576,13 +576,13 @@ const JOBS = (()=>{
     if(names && names.length){
       const opt = optionsOf(qt), p = pickPrice(opt, names, withFixed);
       const svc = guessSvc(names[0]), wf = names.some(n=>/^Windows/.test(n)) && f['on-wn'] ? (+f.wnFreq || null) : null;
-      return withSurcharge({service:svc, title:names.join(', '), price:p.total, line:qt.address||'', postcode:qt.postcode||'', quote_id:qt.id, frequency_weeks:wf,
+      return withSurcharge({service:svc, title:names.join(', '), price:p.total, line:qt.address||'', postcode:qt.postcode||'', quote_id:qt.id, portfolio_site_id:qt.portfolio_site_id||null, frequency_weeks:wf,
         quote_sections: p.all ? null : names}, qt, names);
     }
     const groups = (qt.lines||[]).map(g=>g.name).filter(Boolean);
     const svc = guessSvc(groups[0]||'');
     const wf = svc==='windows' && f['on-wn'] ? (+f.wnFreq || null) : null;   // window quotes say how often
-    return withSurcharge({service:svc, title:groups.join(', '), price:+qt.total||0, line:qt.address||'', postcode:qt.postcode||'', quote_id:qt.id, frequency_weeks:wf}, qt, null);
+    return withSurcharge({service:svc, title:groups.join(', '), price:+qt.total||0, line:qt.address||'', postcode:qt.postcode||'', quote_id:qt.id, portfolio_site_id:qt.portfolio_site_id||null, frequency_weeks:wf}, qt, null);
   }
   // job discounts: price is what's charged; base_price is the price before the discount
   function jobNet(base, type, val){ base = +base||0; val = Math.max(0, +val||0); if(!val) return base;
@@ -594,6 +594,7 @@ const JOBS = (()=>{
     const props = d.props || [];
     const pickAddr = props.find(p=>p.id===j.address_id) || (j.line ? props.find(p=>(p.line||'').toLowerCase()===String(j.line).toLowerCase()) : null) || (!j.id && props.length===1 ? props[0] : null);
     return `<div class="fields ac-cform jb-form" style="padding:10px 0;border-bottom:1px solid var(--line)">
+      ${j.portfolio_site_id && !j.id ? `<p class="hint wide" style="margin:0">For a portfolio property – this job shows on the property's page, and the property's status follows its visits.</p>` : ''}
       ${props.length ? `<label class="f wide">Address<select id="jfAddr"><option value="">Type an address below</option>${props.map(p=>`<option value="${p.id}" ${pickAddr&&pickAddr.id===p.id?'selected':''}>${esc([p.line,p.postcode].filter(Boolean).join(', '))}</option>`).join('')}</select></label>` : ''}
       <label class="f">Address line<input id="jfLine" value="${esc(pickAddr ? pickAddr.line||'' : j.line||'')}"></label>
       <label class="f">Postcode<input id="jfPc" value="${esc(pickAddr ? pickAddr.postcode||'' : j.postcode||'')}"></label>
@@ -680,7 +681,7 @@ const JOBS = (()=>{
         if(!(v.price>0) && !confirmInline('jf0', 'No price set. Press Save again to save it at £0.')) return;
         if(v.round_id && v.round_id!==old.round_id){ v.round_order = jobs.filter(j=>j.round_id===v.round_id).length + 1; }
         if(!v.round_id) v.round_order = null;
-        if(id==='new'){ v.created_by_name = ME.name; if(acc.prefill && acc.prefill.quote_id){ v.quote_id = acc.prefill.quote_id; if(acc.prefill.quote_sections) v.quote_sections = acc.prefill.quote_sections; } }
+        if(id==='new'){ v.created_by_name = ME.name; if(acc.prefill && acc.prefill.portfolio_site_id) v.portfolio_site_id = acc.prefill.portfolio_site_id; if(acc.prefill && acc.prefill.quote_id){ v.quote_id = acc.prefill.quote_id; if(acc.prefill.quote_sections) v.quote_sections = acc.prefill.quote_sections; } }
         $('jfSave').disabled = true;
         const r = id==='new' ? await sb.from('jobs').insert(v) : await sb.from('jobs').update(v).eq('id', id);
         if(r.error){ flash('Could not save: ' + r.error.message); $('jfSave').disabled = false; return; }
@@ -700,9 +701,12 @@ const JOBS = (()=>{
     return {base_price:base, price:jobNet(base, type, val), discount_type:val ? type : null, discount_value:val, discount_note:val ? ($('jfDR').value.trim()||null) : null};
   }
   function startFromQuote(qt, names, withFixed){ acc.editing = 'new'; acc.prefill = prefillFromQuote(qt, names, withFixed); acc.bookFor = null; }
-  function resetAccount(){ acc = {editing:null, prefill:null, bookFor:null}; moving = null; }
+  // a new job for a portfolio property: the account page opens next (which resets), so it's held until then
+  let pendingProp = null;
+  function startForProperty(p){ pendingProp = p; }
+  function resetAccount(){ acc = {editing:pendingProp ? 'new' : null, prefill:pendingProp, bookFor:null}; pendingProp = null; moving = null; }
 
-  return {onShow, refresh, loadAccount, accountHTML, wireAccount, startFromQuote, resetAccount, kick,
+  return {onShow, refresh, loadAccount, accountHTML, wireAccount, startFromQuote, startForProperty, resetAccount, kick,
     reset:()=>{ loaded = false; cals = []; rounds = []; jobs = []; visits = []; openRound = null; sel.clear(); }};
 })();
 if(typeof ME!=='undefined' && ME && !document.getElementById('view-jobs').hidden) JOBS.onShow();
