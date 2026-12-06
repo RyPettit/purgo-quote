@@ -825,3 +825,7 @@ body.jr-open{overflow:hidden}
 .jr-doc{display:block;padding:18px 8px;text-align:center;background:var(--soft);border-radius:6px;font-weight:600;word-break:break-word}
 .pt-comm-body{margin:8px 0 0;font-size:.9rem;line-height:1.5;color:var(--ink)}
 .pt-jobrep{margin:0 0 8px}
+.pd-ed .pd-row{align-items:end;border-bottom:1px dashed var(--line);padding-bottom:8px;margin-bottom:8px}
+.pd-ed .pd-row .rm{align-self:end}
+.pd-ed .f .ck{display:inline-flex;margin-right:12px}
+.ac-pd{padding:10px 0 14px;border-bottom:1px solid var(--line)}

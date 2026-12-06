@@ -468,6 +468,7 @@ const PORTFOLIO = (()=>{
           <div class="checks">${ACCESS.map(([k,l,key])=>{ const h = key==='tower' ? null : key ? num(R[key]) : 0; return `<label class="ck"><input type="checkbox" data-acc="${k}" ${d.access[k]?'checked':''}>${esc(l)}${key==='tower'?` <small>+${gbp(R.towerDay)}/day</small>`:h?` <small>+${h}h</small>`:''}</label>`; }).join('')}</div>
           <label class="f" style="margin-top:12px">Access notes (parking, bin stores, gates, resident notice…)<textarea data-k="accessNotes" rows="3">${esc(d.accessNotes)}</textarea></label>
         </section>
+        <section class="card pf-ng" id="pfDetails"></section>
         <section class="card"><h3 style="margin-top:0">Notes</h3>
           <label class="f">Notes for customer (shown on quotes)<textarea data-k="notes" rows="2">${esc(d.notes)}</textarea></label>
           <label class="f" style="margin-top:10px">Internal notes (never shown to customer)<textarea data-k="internal" rows="2">${esc(d.internal)}</textarea></label>
@@ -505,6 +506,7 @@ const PORTFOLIO = (()=>{
     bindSite(s);
     bindHistory(s);
     bindWork(s);
+    drawDetails(s);
     const oj = $('pfOpenJob'); if(oj) oj.onclick = ()=>{ try{ sessionStorage.setItem('acTab', JSON.stringify({id:cur.account_id, tab:'jobs'})); }catch(e){} if(typeof ACCOUNTS!=='undefined') ACCOUNTS.open(cur.account_id); };
     bindSubs(s);
     liveViews(s);
@@ -632,6 +634,14 @@ const PORTFOLIO = (()=>{
           : '<p class="hint" style="margin:8px 0 0">No jobs for this property yet. Make one here, or from an accepted quote.</p>'}
       </section>`;
   }
+  // what's at the property, for future quotes (PD in purgo.js). The gutters are the survey above.
+  function drawDetails(s){
+    const box = $('pfDetails'); if(!box) return;
+    s.data.details = PD.norm(s.data.details);
+    box.innerHTML = `<h3 style="margin-top:0">Property details <small class="hint">for future quotes</small></h3>
+      <p class="hint">Windows, roof, pressure washing areas and anything else here (solar panels…). New quotes for this property start with these filled in. The gutters come from the survey above.</p>${PD.editor(s.data.details, {gutters:false})}`;
+    PD.bind(box, s.data.details, redraw=>{ s.data.details.updated_at = new Date().toISOString(); s.data.details.updated_by = ME.name; saveSite(s, 800); if(redraw) drawDetails(s); });
+  }
   async function bindWork(s){
     const toAcc = (t)=>{ try{ sessionStorage.setItem('acTab', JSON.stringify({id:cur.account_id, tab:t})); }catch(e){} if(typeof ACCOUNTS!=='undefined') ACCOUNTS.open(cur.account_id); };
     const needAcc = ()=>{ if(cur.account_id) return true; flash('Link this portfolio to a customer account first (account page → Portfolios)'); return false; };
@@ -648,7 +658,10 @@ const PORTFOLIO = (()=>{
       if(typeof setQuoteSite==='function') setQuoteSite(s.id, `${refOf(s)}. ${s.name||s.address} (${cur.name})`);
       ['pc','addr','cust'].forEach(id=> $(id) && $(id).dispatchEvent(new Event('input', {bubbles:true})));
       document.querySelectorAll('.sugg').forEach(x=>x.hidden = true);
-      show('quote'); flash(`New quote for ${s.name||s.address}`);
+      // start from what we know about the property: its details, and the gutters from the survey
+      const sd = s.data, gm = Math.round(calc(s).m);
+      PD.toQuote(sd.details, {m: gm || '', storeys: String(Math.min(4, Math.max(1, num(sd.storeys)||2))), guards: sd.guards||'', fascia: sd.fascia||'', conservatory:false, notes:''});
+      show('quote'); flash(`New quote for ${s.name||s.address}${PD.empty(sd.details) && !gm ? '' : ' – filled in from the property details'}`);
     };
     const nj = $('pfNewJob'); if(nj) nj.onclick = ()=>{
       if(!needAcc() || typeof JOBS==='undefined') return;

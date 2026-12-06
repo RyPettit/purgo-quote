@@ -1103,6 +1103,100 @@ const round2 = n => Math.round((+n||0)*100)/100;
   document.addEventListener('visibilitychange', start);
   start();
 })();
+
+/* ---------- property details (supabase/property-details.sql) ----------
+   Kept on portfolio properties, account sites and residential addresses, typed in by hand, so future quotes start
+   pre-filled: windows, roof sections, pressure washing areas, gutters & fascia, and anything else on site (solar panels…). */
+const PD = (()=>{
+  const blank = () => ({windows:{count:'', type:'S', storeys:'2', conservatory:false, sills:true, notes:''},
+    roof:{storeys:'2', moss:'moderate', sections:[], notes:''}, pw:{areas:[], notes:''},
+    gutters:{m:'', storeys:'2', guards:'', fascia:'', conservatory:false, notes:''}, other:[]});
+  function norm(d){
+    const b = blank(); d = d && typeof d==='object' ? d : {};
+    ['windows','roof','pw','gutters'].forEach(k=> b[k] = Object.assign(b[k], d[k]||{}));
+    b.roof.sections = Array.isArray(b.roof.sections) ? b.roof.sections : []; b.pw.areas = Array.isArray(b.pw.areas) ? b.pw.areas : [];
+    b.other = Array.isArray(d.other) ? d.other : []; if(d.updated_at) b.updated_at = d.updated_at; if(d.updated_by) b.updated_by = d.updated_by;
+    return b;
+  }
+  const o = (pairs, cur) => pairs.map(([k,l])=>`<option value="${k}" ${String(cur)===String(k)?'selected':''}>${l}</option>`).join('');
+  const ST = [['1','1'],['2','2'],['3','3'],['4','4+']], WT = [['T','Terrace'],['S','Semi-detached'],['D','Detached']];
+  const MOSS = [['light','Light'],['moderate','Moderate'],['heavy','Heavy']], SOIL = [['light','Light'],['normal','Normal'],['heavy','Heavy']];
+  const inp = (path, v, attrs='') => `<input data-pd="${path}" value="${esc(v==null?'':v)}" ${attrs}>`;
+  const chk = (path, v, label) => `<label class="ck"><input type="checkbox" data-pd="${path}" ${v?'checked':''}>${label}</label>`;
+  const sel = (path, pairs, v) => `<select data-pd="${path}">${o(pairs, v)}</select>`;
+  // opts.gutters === false: the gutters are kept elsewhere (a portfolio property's survey)
+  function editor(d, opts={}){
+    const w = d.windows, r = d.roof, p = d.pw, g = d.gutters;
+    return `<div class="pd-ed">
+      <h4 class="pf-h4">Windows</h4><div class="fields">
+        <label class="f">Number of windows${inp('windows.count', w.count, 'type="number" min="0"')}</label>
+        <label class="f">House type${sel('windows.type', WT, w.type)}</label>
+        <label class="f">Storeys${sel('windows.storeys', ST, w.storeys)}</label>
+        <div class="f">${chk('windows.sills', w.sills, 'Sills')}${chk('windows.conservatory', w.conservatory, 'Conservatory')}</div>
+        <label class="f wide">Notes${inp('windows.notes', w.notes, 'placeholder="e.g. Velux on the rear, leaded front bay"')}</label></div>
+      <h4 class="pf-h4">Roof</h4><div class="fields">
+        <label class="f">Storeys${sel('roof.storeys', [['1','1 (bungalow)'],['2','2'],['3','3']], r.storeys)}</label>
+        <label class="f">Moss${sel('roof.moss', MOSS, r.moss)}</label></div>
+        ${r.sections.map((x,i)=>`<div class="fields pd-row"><label class="f">Section<input data-pdrow="roof.sections" data-i="${i}" data-k="name" value="${esc(x.name||'')}"></label><label class="f">Area (m²)<input type="number" min="0" data-pdrow="roof.sections" data-i="${i}" data-k="sqm" value="${esc(x.sqm||'')}"></label>
+          <label class="f">Pitch<select data-pdrow="roof.sections" data-i="${i}" data-k="pitch">${o(Object.entries(RF_PITCH), x.pitch||'std')}</select></label><label class="f">Covering<select data-pdrow="roof.sections" data-i="${i}" data-k="cover">${o(Object.entries(RF_COVER), x.cover||'concrete')}</select></label><button class="btn sm rm" type="button" data-pdrm="roof.sections" data-i="${i}">Remove</button></div>`).join('')}
+        <div class="pf-lenbar"><button class="btn sm" type="button" data-pdadd="roof.sections">+ Roof section</button></div>
+        <label class="f">Roof notes${inp('roof.notes', r.notes, 'placeholder="e.g. flat garage roof, satellite dish"')}</label>
+      <h4 class="pf-h4">Pressure washing</h4>
+        ${p.areas.map((x,i)=>`<div class="fields pd-row"><label class="f">Area<input data-pdrow="pw.areas" data-i="${i}" data-k="name" value="${esc(x.name||'')}"></label><label class="f">Surface<select data-pdrow="pw.areas" data-i="${i}" data-k="surf">${o(Object.entries(SURF).map(([k,v])=>[k,v[0]]), x.surf||'block')}</select></label>
+          <label class="f">m²<input type="number" min="0" data-pdrow="pw.areas" data-i="${i}" data-k="sqm" value="${esc(x.sqm||'')}"></label><label class="f">Soiling<select data-pdrow="pw.areas" data-i="${i}" data-k="soil">${o(SOIL, x.soil||'normal')}</select></label><button class="btn sm rm" type="button" data-pdrm="pw.areas" data-i="${i}">Remove</button></div>`).join('')}
+        <div class="pf-lenbar"><button class="btn sm" type="button" data-pdadd="pw.areas">+ Area (driveway, patio, path…)</button></div>
+        <label class="f">Notes${inp('pw.notes', p.notes, 'placeholder="e.g. tap at the side, drains by the garage"')}</label>
+      ${opts.gutters===false ? '' : `<h4 class="pf-h4">Gutters &amp; fascia</h4><div class="fields">
+        <label class="f">Gutter length (m)${inp('gutters.m', g.m, 'type="number" min="0"')}</label>
+        <label class="f">Storeys${sel('gutters.storeys', ST, g.storeys)}</label>
+        <label class="f">Downpipe guards${inp('gutters.guards', g.guards, 'type="number" min="0"')}</label>
+        <label class="f">Fascia &amp; soffit (m)${inp('gutters.fascia', g.fascia, 'type="number" min="0"')}</label>
+        <div class="f">${chk('gutters.conservatory', g.conservatory, 'Conservatory gutters')}</div>
+        <label class="f wide">Notes${inp('gutters.notes', g.notes)}</label></div>`}
+      <h4 class="pf-h4">Other</h4>
+        ${d.other.map((x,i)=>`<div class="fields pd-row"><label class="f">Item<input data-pdrow="other" data-i="${i}" data-k="name" value="${esc(x.name||'')}" placeholder="e.g. Solar panels"></label><label class="f">How many / size<input data-pdrow="other" data-i="${i}" data-k="qty" value="${esc(x.qty||'')}" placeholder="e.g. 12"></label><label class="f wide">Notes<input data-pdrow="other" data-i="${i}" data-k="notes" value="${esc(x.notes||'')}"></label><button class="btn sm rm" type="button" data-pdrm="other" data-i="${i}">Remove</button></div>`).join('')}
+        <div class="pf-lenbar"><button class="btn sm" type="button" data-pdadd="other">+ Something else (solar panels, cladding, signage…)</button></div>
+    </div>`;
+  }
+  const get = (d, path) => path.split('.').reduce((a,k)=>a[k], d);
+  // onChange(redraw): redraw is true when rows were added or removed
+  function bind(box, d, onChange){
+    box.querySelectorAll('[data-pd]').forEach(e=> e.addEventListener(e.type==='checkbox'||e.tagName==='SELECT'?'change':'input', ()=>{
+      const ks = e.dataset.pd.split('.'), last = ks.pop(), obj = ks.reduce((a,k)=>a[k], d);
+      obj[last] = e.type==='checkbox' ? e.checked : e.value; onChange(false); }));
+    box.querySelectorAll('[data-pdrow]').forEach(e=> e.addEventListener(e.tagName==='SELECT'?'change':'input', ()=>{ get(d, e.dataset.pdrow)[+e.dataset.i][e.dataset.k] = e.value; onChange(false); }));
+    box.querySelectorAll('[data-pdadd]').forEach(b=> b.onclick = ()=>{ const a = get(d, b.dataset.pdadd), k = b.dataset.pdadd;
+      a.push(k==='roof.sections' ? {name: a.length ? 'Roof section '+(a.length+1) : 'Main roof', sqm:'', pitch:'std', cover:'concrete'} : k==='pw.areas' ? {name: a.length ? 'Area '+(a.length+1) : 'Driveway', surf:'block', sqm:'', soil:'normal'} : {name:'', qty:'', notes:''});
+      onChange(true); });
+    box.querySelectorAll('[data-pdrm]').forEach(b=> b.onclick = ()=>{ get(d, b.dataset.pdrm).splice(+b.dataset.i, 1); onChange(true); });
+  }
+  function summary(d){
+    d = norm(d); const out = [], w = d.windows, r = d.roof, g = d.gutters;
+    if(+w.count) out.push(`${w.count} windows (${(WT.find(x=>x[0]===w.type)||[])[1]||''}, ${w.storeys==='4'?'4+':w.storeys} storey${w.storeys==='1'?'':'s'}${w.conservatory?', conservatory':''})`);
+    const rs = r.sections.filter(x=>+x.sqm); if(rs.length) out.push(`Roof ${rs.reduce((t,x)=>t+(+x.sqm||0),0)} m² in ${rs.length} section${rs.length===1?'':'s'}`);
+    const pa = d.pw.areas.filter(x=>+x.sqm); if(pa.length) out.push(pa.map(x=>`${x.name||'Area'} ${x.sqm} m²`).join(', '));
+    if(+g.m) out.push(`Gutters ${g.m} m${+g.fascia?`, fascia ${g.fascia} m`:''}`);
+    d.other.filter(x=>x.name).forEach(x=> out.push(`${x.name}${x.qty?' ×'+x.qty:''}`));
+    return out.join(' · ');
+  }
+  const empty = d => !summary(d) && !['windows','roof','pw','gutters'].some(k=>norm(d)[k].notes);
+  // start the open quote from the details (gutters can be given separately, e.g. from a portfolio survey)
+  function toQuote(d, gut){
+    d = norm(d); const w = d.windows, r = d.roof, g = gut || d.gutters, set = (id, v)=>{ const el = $(id); if(!el || v==null || v==='') return; if(el.type==='checkbox') el.checked = !!v; else el.value = v; };
+    const on = (id, v)=>{ const el = $(id); if(el) el.checked = !!v; };
+    on('on-wn', +w.count>0); set('wnCount', w.count); set('wnType', w.type); set('wnSt', w.storeys); set('wnSills', w.sills);
+    on('on-gt', +g.m>0); set('gtM', g.m); set('gtSt', g.storeys); set('gtGuard', g.guards); set('gtFas', g.fascia); set('gtCons', g.conservatory);
+    const rs = r.sections.filter(x=>+x.sqm);
+    on('on-rf', rs.length>0); if(rs.length){ rfRows = rs.map(x=>({name:x.name||'Roof', sqm:+x.sqm||0, pitch:x.pitch||'std', cover:x.cover||'concrete', method:'scrape'})); set('rfSt', r.storeys); set('rfMoss', r.moss); }
+    const pa = d.pw.areas.filter(x=>+x.sqm);
+    on('on-pw', pa.length>0); if(pa.length) pwRows = pa.map(x=>({name:x.name||'Area', surf:x.surf||'block', sqm:+x.sqm||0, soil:x.soil||'normal', sand:true, chems:[]}));
+    const extra = [w.conservatory?'Conservatory':'', w.notes, r.notes, d.pw.notes, g.notes, ...d.other.filter(x=>x.name).map(x=>`${x.name}${x.qty?' ×'+x.qty:''}${x.notes?' ('+x.notes+')':''}`)].filter(Boolean);
+    if(extra.length){ const n = $('jobNotes'); if(n) n.value = [n.value, 'On site: ' + extra.join('; ')].filter(Boolean).join(' · '); }
+    renderPw(); renderRf(); syncSvc(); render();
+  }
+  return {blank, norm, editor, bind, summary, empty, toQuote};
+})();
+
 const VIEWS = ['login','home','today','accounts','jobs','invoices','quote','quotes','portfolio','portal','marketing','admin','measure'];
 // the account the open quote belongs to (set when starting a quote from an account, or by the database on save)
 let quoteAccount = null;
