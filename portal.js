@@ -112,7 +112,7 @@ const PORTAL = (()=>{
     const instructed = S.filter(s=>isInstructed(s, acc));
     const done = instructed.filter(s=>js(s)==='done');
     const toBook = instructed.filter(s=>!['booked','done','noaccess'].includes(js(s)));
-    const openReq = (P.requests||[]).filter(q=>q.status==='open');
+    const openReq = (P.requests||[]).filter(q=>q.status==='open' && q.site);
     return {toQuote, openReq, quoted, instructed, toBook, booked:S.filter(s=>js(s)==='booked'), done, noaccess:S.filter(s=>js(s)==='noaccess'),
       pct: instructed.length ? Math.round(done.length/instructed.length*100) : null};
   }
@@ -132,7 +132,8 @@ const PORTAL = (()=>{
           ${G.noaccess.length?`<button type="button" class="pt-cnt bad" data-f="noaccess"><b>${G.noaccess.length}</b><span>Couldn't access</span></button>`:''}
         </div>
         <p class="hint pt-hero-note">${G.pct===null ? 'Once you accept work, this shows how much of it we\'ve completed.' : `${G.done.length} of ${G.instructed.length} accepted job${G.instructed.length===1?'':'s'} completed${G.toBook.length?` · ${G.toBook.length} waiting to be booked`:''}. New work you accept is added here.`}</p></section>
-      ${toAccept().length ? `<section class="card pt-accept-cta"><div><h3 style="margin:0">Your quote is ready to accept</h3><p class="hint" style="margin:4px 0 0">${toAccept().length} propert${toAccept().length===1?'y':'ies'} waiting. Accept them all, or just the ones you want.</p></div><button class="btn pri" type="button" id="ptGoQuote">View and accept</button></section>` : ''}
+      ${toAccept().length && qExpired() ? `<section class="card pt-accept-cta pt-expired"><div><h3 style="margin:0">Your quote has expired</h3><p class="hint" style="margin:4px 0 0">${requote() ? `You asked for an updated quote on ${fmtD(requote().at)} – we'll be in touch.` : `It was valid until ${fmtD(qExpiry())}. Ask us for an updated quote for the ${toAccept().length} propert${toAccept().length===1?'y':'ies'} not yet accepted.`}</p></div>${requote() ? '' : '<button class="btn pri" type="button" id="ptGoQuote">Request an updated quote</button>'}</section>` : ''}
+      ${toAccept().length && !qExpired() ? `<section class="card pt-accept-cta"><div><h3 style="margin:0">Your quote is ready to accept</h3><p class="hint" style="margin:4px 0 0">${toAccept().length} propert${toAccept().length===1?'y':'ies'} waiting. Accept them all, or just the ones you want.</p></div><button class="btn pri" type="button" id="ptGoQuote">View and accept</button></section>` : ''}
       <div class="pt-grid">
         ${G.openReq.length ? `<section class="card"><h3 style="margin-top:0">Your quote requests</h3>${G.openReq.map(q=>{ const st = P.sites.find(x=>x.id===q.site); return `<a href="#" class="pt-line" data-site="${esc(q.site||'')}"><b>${st?esc(rf(st))+'. '+esc(st.name||st.address):'Property'}</b><small>${esc(q.services.join(', '))} · asked ${fmtD(q.at)}</small></a>`; }).join('')}<p class="hint">We'll add the prices to your quote.</p></section>` : ''}
         <section class="card"><h3 style="margin-top:0">Recently completed</h3>${recent.length ? recent.map(siteLine).join('') : '<p class="hint">Nothing completed yet.</p>'}</section>
@@ -242,7 +243,11 @@ const PORTAL = (()=>{
   const qNo = x => x.no ? `${window.PURGO_DEV?'DEV-':''}PQ-${x.no}` : (x.ref||'Quote');
   const addr = x => [x.line, x.postcode].filter(Boolean).join(', ');
   const VST = {booked:['Booked','booked'], done:['Done','done'], skipped:['Not done','bad']};
-  const qSt = x => x.status==='accepted' ? ['Accepted','done'] : x.status==='declined' ? ['Declined','todo'] : ['Waiting for you','warn'];
+  // a sent quote past its valid-until date (supabase/quote-expiry.sql) can't be accepted: the customer asks for an updated one
+  const ukToday = () => new Date().toLocaleDateString('en-CA', {timeZone:'Europe/London'});
+  const pfExp = p => !!p.valid && p.valid < ukToday();
+  const qExp = x => x.status==='sent' && !!x.valid && x.valid < ukToday();
+  const qSt = x => x.status==='accepted' ? ['Accepted','done'] : x.status==='declined' ? ['Declined','todo'] : qExp(x) ? (x.requote ? ['Update requested','warn'] : ['Expired','bad']) : ['Waiting for you','warn'];
   const left = i => Math.max(0, Math.round(((+i.total||0) - (+i.paid||0))*100)/100);
   const iSt = i => left(i) <= 0 ? ['Paid','done'] : i.due && i.due < today() ? ['Overdue','bad'] : +i.paid>0 ? ['Part paid','warn'] : ['To pay','warn'];
   const dueTxt = i => i.due && i.date && i.due <= i.date ? 'due on completion' : i.due ? `due ${fmtD(i.due)}` : '';
@@ -268,13 +273,13 @@ const PORTAL = (()=>{
     const S = (A.sites||[]).map(x=>({id:x.id, line:x.line, postcode:x.postcode}));
     const key = x => (String(x.line||'').toLowerCase().replace(/\s+/g,' ').trim() + '|' + String(x.postcode||'').toUpperCase().replace(/\s/g,''));
     const byKey = new Map(S.map(x=>[key(x), x]));
-    for(const j of [...(A.jobs||[]), ...(A.visits||[])]){
+    for(const j of [...(A.jobs||[]), ...(A.visits||[]).filter(v=>!v.pf)]){   // portfolio properties stay in the portfolio
       if(j.site && S.some(x=>x.id===j.site)) continue;
       const k = key(j); if(!j.line && !j.postcode) continue;
       if(!byKey.has(k)){ const x = {id:'k:'+k, line:j.line, postcode:j.postcode}; S.push(x); byKey.set(k, x); }
     }
     S.forEach(x=>{ const k = key(x), at = o => (o.site ? o.site===x.id : false) || key(o)===k;
-      x.jobs = (A.jobs||[]).filter(at); x.visits = (A.visits||[]).filter(at); });
+      x.jobs = (A.jobs||[]).filter(at); x.visits = (A.visits||[]).filter(v=>!v.pf).filter(at); });
     return S.sort((a,b)=>String(a.line||'').localeCompare(String(b.line||'')));
   }
   function renderA(){
@@ -298,12 +303,12 @@ const PORTAL = (()=>{
     renderAOverview(box, up);
   }
   const vLine = v => `<div class="pt-line pt-vl"><b>${fmtD(v.date)}${v.time&&v.status==='booked'?` <small>around ${esc(String(v.time).slice(0,5))}</small>`:''}</b><small>${esc(svcName(v))} · ${esc(addr(v))}</small><small><span class="pt-st ${(VST[v.status]||VST.booked)[1]}">${(VST[v.status]||VST.booked)[0]}</span></small></div>`;
-  const qLine = x => `<div class="qitem"><div class="m"><b>${esc(qNo(x))}${x.address?' · '+esc(x.address):''}</b><small>${gbp(+x.total||0)} · sent ${fmtD(x.shared)}${x.accepted?' · accepted '+fmtD(x.accepted):''}</small></div><span class="pt-st ${qSt(x)[1]}">${qSt(x)[0]}</span><div class="qacts"><a class="btn sm ${x.status==='sent'?'pri':''}" href="/q?t=${esc(x.token)}" target="_blank" rel="noopener">${x.status==='sent'?'View and accept':'View'}</a></div></div>`;
+  const qLine = x => `<div class="qitem"><div class="m"><b>${esc(qNo(x))}${x.address?' · '+esc(x.address):''}</b><small>${gbp(+x.total||0)} · sent ${fmtD(x.shared)}${x.accepted?' · accepted '+fmtD(x.accepted):''}${x.status==='sent' && x.valid ? (qExp(x) ? (x.requote ? ` · you asked for an updated quote on ${fmtD(x.requote)}` : ` · expired ${fmtD(x.valid)}`) : ` · valid until ${fmtD(x.valid)}`) : ''}</small></div><span class="pt-st ${qSt(x)[1]}">${qSt(x)[0]}</span><div class="qacts"><a class="btn sm ${x.status==='sent' && !(qExp(x) && x.requote)?'pri':''}" href="/q?t=${esc(x.token)}" target="_blank" rel="noopener">${x.status!=='sent' ? 'View' : qExp(x) ? (x.requote ? 'View' : 'Request an update') : 'View and accept'}</a></div></div>`;
   const iLine = i => `<div class="qitem"><div class="m"><b>${esc(invNo(i.no))}</b><small>${fmtD(i.date)} · ${gbp(+i.total||0)}${left(i)>0?` · ${dueTxt(i)}`:''}${+i.paid>0&&left(i)>0?` · ${gbp(left(i))} left to pay`:''}</small></div><span class="pt-st ${iSt(i)[1]}">${iSt(i)[0]}</span><div class="qacts"><a class="btn sm ${left(i)>0?'pri':''}" href="/i?t=${esc(i.token)}" target="_blank" rel="noopener">${left(i)>0?'View and pay':'View'}</a></div></div>`;
   function renderAOverview(box, up){
     const V = A.visits||[], done = V.filter(v=>v.status==='done'), Q = A.quotes||[], I = A.invoices||[], PF = A.portfolios||[];
-    const qWait = Q.filter(x=>x.status==='sent'), owe = I.filter(i=>left(i)>0), overdue = owe.filter(i=>i.due && i.due<today());
-    const pfWait = PF.reduce((t,p)=>t+(+p.to_accept||0),0), openReq = (A.requests||[]).filter(r=>r.status==='open');
+    const qWait = Q.filter(x=>x.status==='sent' && !qExp(x)), qOld = Q.filter(x=>qExp(x) && !x.requote), owe = I.filter(i=>left(i)>0), overdue = owe.filter(i=>i.due && i.due<today());
+    const pfWait = PF.filter(p=>!pfExp(p)).reduce((t,p)=>t+(+p.to_accept||0),0), openReq = (A.requests||[]).filter(r=>r.status==='open');
     const yr = new Date(Date.now()-365*864e5).toISOString().slice(0,10);
     box.innerHTML = `
       <section class="card"><div class="pt-counts pt-counts-a">
@@ -312,8 +317,9 @@ const PORTAL = (()=>{
         <button type="button" class="pt-cnt ${qWait.length+pfWait?'warn':''}" data-go="quotes"><b>${qWait.length+pfWait}</b><span>Quotes to accept</span></button>
         <button type="button" class="pt-cnt ${overdue.length?'bad':owe.length?'warn':''}" data-go="invoices"><b>${gbp(owe.reduce((t,i)=>t+left(i),0))}</b><span>${overdue.length?`To pay (${overdue.length} overdue)`:'To pay'}</span></button>
       </div></section>
-      ${PF.map(p=>`<section class="card pt-accept-cta"><div><h3 style="margin:0">${esc(p.name)}</h3><p class="hint" style="margin:4px 0 0">${p.total} propert${p.total===1?'y':'ies'} · ${p.done} completed${p.to_accept?` · <b>${p.to_accept} quoted, waiting for you</b>`:''}</p></div><button class="btn pri" type="button" data-pf="${p.id}">Open</button></section>`).join('')}
+      ${PF.map(p=>`<section class="card pt-accept-cta"><div><h3 style="margin:0">${esc(p.name)}</h3><p class="hint" style="margin:4px 0 0">${p.total} propert${p.total===1?'y':'ies'} · ${p.done} completed${p.to_accept ? (pfExp(p) ? ` · <b>quote expired – ask us for an updated one</b>` : ` · <b>${p.to_accept} quoted, waiting for you</b>`) : ''}</p></div><button class="btn pri" type="button" data-pf="${p.id}">Open</button></section>`).join('')}
       ${qWait.length ? `<section class="card"><h3 style="margin-top:0">Quotes waiting for you</h3><div class="qlist">${qWait.map(qLine).join('')}</div></section>` : ''}
+      ${qOld.length ? `<section class="card"><h3 style="margin-top:0">Expired quotes</h3><div class="qlist">${qOld.map(qLine).join('')}</div><p class="hint">These are past their valid-until date. Open one and press <b>Request an updated quote</b> and we'll send you up-to-date prices.</p></section>` : ''}
       ${owe.length ? `<section class="card"><h3 style="margin-top:0">To pay</h3><div class="qlist">${owe.map(iLine).join('')}</div></section>` : ''}
       <div class="pt-grid">
         <section class="card"><h3 style="margin-top:0">Coming up</h3>${up.length ? up.slice(0,6).map(vLine).join('') : '<p class="hint">No visits booked at the moment.</p>'}</section>
@@ -391,8 +397,8 @@ const PORTAL = (()=>{
   }
   function renderAQuotes(box){
     const Q = A.quotes||[], PF = (A.portfolios||[]).filter(p=>p.to_accept);
-    box.innerHTML = `${PF.map(p=>`<section class="card pt-accept-cta"><div><h3 style="margin:0">${esc(p.name)}</h3><p class="hint" style="margin:4px 0 0">${p.to_accept} propert${p.to_accept===1?'y':'ies'} quoted, waiting for you</p></div><button class="btn pri" type="button" data-pfq="${p.id}">View and accept</button></section>`).join('')}
-      <section class="card">${Q.length ? `<div class="qlist">${Q.map(qLine).join('')}</div>` : '<p class="hint">No quotes yet.</p>'}<p class="hint">Each quote opens in a new tab, where you can accept it online.</p></section>`;
+    box.innerHTML = `${PF.map(p=>`<section class="card pt-accept-cta"><div><h3 style="margin:0">${esc(p.name)}</h3><p class="hint" style="margin:4px 0 0">${pfExp(p) ? `Quote expired ${fmtD(p.valid)} – ${p.to_accept} propert${p.to_accept===1?'y':'ies'} not accepted` : `${p.to_accept} propert${p.to_accept===1?'y':'ies'} quoted, waiting for you`}</p></div><button class="btn pri" type="button" data-pfq="${p.id}">${pfExp(p) ? 'Request an update' : 'View and accept'}</button></section>`).join('')}
+      <section class="card">${Q.length ? `<div class="qlist">${Q.map(qLine).join('')}</div>` : '<p class="hint">No quotes yet.</p>'}<p class="hint">Each quote opens in a new tab, where you can accept it online – or, once it has expired, ask us for an updated one.</p></section>`;
     box.querySelectorAll('[data-pfq]').forEach(b=> b.onclick = ()=>{ tab = 'quote'; keepTab = true; open(b.dataset.pfq); });
   }
   function renderAInvoices(box){
@@ -538,9 +544,12 @@ const PORTAL = (()=>{
   function acceptHTML(){
     const all = items(); if(!all.length) return '';
     const m = acceptedMap(), open = toAccept(), done = all.filter(i=>m.has(i.id)), Q = P.quote;
+    if(open.length && qExpired()) return `<section class="card pf-noprint pt-acc pt-expired">${expiredHTML(open.length)}
+      ${done.length ? `<h4 class="pf-h4">Already accepted</h4><div class="pt-acc-done">${done.map(i=>`<div><span>${esc(i.ref)}. ${esc(i.name)}</span><small>Accepted ${fmtD(m.get(i.id).at)}</small></div>`).join('')}</div>` : ''}
+    </section>`;
     return `<section class="card pf-noprint pt-acc">
       <h3 style="margin-top:0">${open.length ? 'Accept this quote' : 'Quote accepted – thank you'}</h3>
-      ${open.length ? `<p class="hint">Tick the properties you'd like us to do, then press Accept. You can accept the rest later.${+Q.discPct>0 ? ` The ${+Q.discPct}% portfolio discount applies when ${+Q.discMin||1} or more properties are accepted.` : ''}${Q.visits>1 ? ` Prices are per visit (${esc(Q.freq||'')}).` : ''}</p>
+      ${open.length ? `<p class="hint">${qExpiry() ? `Valid until <b>${fmtD(qExpiry())}</b>. ` : ''}Tick the properties you'd like us to do, then press Accept. You can accept the rest later.${+Q.discPct>0 ? ` The ${+Q.discPct}% portfolio discount applies when ${+Q.discMin||1} or more properties are accepted.` : ''}${Q.visits>1 ? ` Prices are per visit (${esc(Q.freq||'')}).` : ''}</p>
         <label class="ck" style="margin:8px 0"><input type="checkbox" id="ptAccAll" checked><b>All ${open.length} propert${open.length===1?'y':'ies'}</b></label>
         <div class="sec-pick pt-acc-list">${open.map(i=>`<label class="ck sec-row"><input type="checkbox" data-acc="${esc(i.id)}" checked><span>${esc(i.ref)}. ${esc(i.name)}${i.address||i.postcode?`<small>${esc([i.address, i.postcode].filter(Boolean).join(', '))}</small>`:''}</span><b>${gbp(+i.price||0)}</b></label>`).join('')}</div>
         <div class="pt-acc-sum" id="ptAccSum"></div>
@@ -549,7 +558,33 @@ const PORTAL = (()=>{
       ${done.length ? `<h4 class="pf-h4">${open.length ? 'Already accepted' : `All ${done.length} properties accepted`}</h4><div class="pt-acc-done">${done.map(i=>`<div><span>${esc(i.ref)}. ${esc(i.name)}</span><small>Accepted ${fmtD(m.get(i.id).at)}</small></div>`).join('')}</div>` : ''}
     </section>`;
   }
+  // the shared quote's expiry (supabase/portfolio-quote-expiry.sql): after it, ask for an updated quote instead of accepting
+  const londonToday = () => new Date().toLocaleDateString('en-CA', {timeZone:'Europe/London'});
+  const qExpiry = () => { const Q = P.quote||{}; return Q.validUntil || (Q.publishedAt ? new Date(new Date(Q.publishedAt).getTime() + 30*864e5).toLocaleDateString('en-CA', {timeZone:'Europe/London'}) : ''); };
+  const qExpired = () => !!qExpiry() && qExpiry() < londonToday();
+  const requote = () => (P.requests||[]).find(q=>q.status==='open' && !q.site && (q.services||[]).includes('Updated quote'));
+  function expiredHTML(n){
+    const rq = requote();
+    return `<h3 style="margin-top:0">This quote has expired</h3>
+      <p>The prices we shared were valid until <b>${fmtD(qExpiry())}</b>, so the ${n} propert${n===1?'y':'ies'} you haven't accepted yet can't be accepted online any more.</p>
+      ${rq ? `<p class="note g" style="margin:10px 0 0">You asked for an updated quote on ${fmtD(rq.at)}. We'll review the prices and share a new quote here – we'll let you know when it's ready.</p>`
+        : `<p class="hint">Ask us for an updated quote and we'll refresh the prices. Nothing you've already accepted changes.</p>
+      <label class="f" style="margin-top:10px">Anything we should know? (optional)<input id="ptRqNote" maxlength="500" placeholder="e.g. which properties you're interested in, timescales"></label>
+      <div class="vb-actions" style="margin-top:12px">${previewOf ? '<span class="hint" style="margin:0">Preview: the customer asks for an updated quote here.</span>' : ''}<button class="btn pri" type="button" id="ptRqGo" ${previewOf?'disabled':''}>Request an updated quote</button></div>`}`;
+  }
+  function bindRequote(){
+    const go = $('ptRqGo'); if(!go) return;
+    go.onclick = async ()=>{
+      if(previewOf) return;
+      go.disabled = true;
+      const {data, error} = await sb.rpc('customer_request_requote', {pid:P.id, p_note:($('ptRqNote')||{}).value||''});
+      if(error){ go.disabled = false; flash(isNetErr(error) ? 'No connection. Nothing was sent – please try again.' : 'Not sent: ' + error.message); return; }
+      flash(data && data.already ? 'You\'ve already asked – we\'ll be in touch with an updated quote.' : 'Thank you – we\'ll be in touch with an updated quote.');
+      keepTab = true; open_(P.id);
+    };
+  }
   function bindAccept(){
+    bindRequote();
     const go = $('ptAccGo'); if(!go) return;
     const open = toAccept(), boxes = [...root().querySelectorAll('[data-acc]')];
     const picked = () => open.filter(i=>boxes.some(b=>b.checked && b.dataset.acc===i.id));
@@ -578,7 +613,7 @@ const PORTAL = (()=>{
   const seen = {};
   function renderQuote(box){
     if(!previewOf && !seen[P.id]){ seen[P.id] = 1; sb.rpc('portal_event', {p_kind:'portfolio_quote_view', p_portfolio:P.id}).then(()=>{}, ()=>{}); }
-    box.innerHTML = acceptHTML() + `<section class="card pf-noprint"><div class="pf-tools"><span class="hint" style="flex:1;margin:0">Shared with you on ${fmtD(P.quote.publishedAt)}.</span><button class="btn pri" type="button" id="ptPrint">Print / save PDF</button></div></section>
+    box.innerHTML = acceptHTML() + `<section class="card pf-noprint"><div class="pf-tools"><span class="hint" style="flex:1;margin:0">Shared with you on ${fmtD(P.quote.publishedAt)}${qExpiry() ? (qExpired() ? ` · expired ${fmtD(qExpiry())}` : ` · valid until ${fmtD(qExpiry())}`) : ''}.</span><button class="btn pri" type="button" id="ptPrint">Print / save PDF</button></div></section>
       <div class="pf-qdoc">${P.quote.html||''}</div>`;
     bindAccept();
     $('ptPrint').onclick = ()=>{ document.body.classList.add('pf-printing'); setTimeout(()=>{ window.print(); setTimeout(()=>document.body.classList.remove('pf-printing'), 500); }, 50); };

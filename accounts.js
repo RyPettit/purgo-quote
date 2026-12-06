@@ -49,7 +49,7 @@ const ACCOUNTS = (()=>{
     const [a, c, q, p, m] = await Promise.all([
       sb.from('accounts').select('*').eq('id', id).maybeSingle(),
       sb.from('account_contacts').select('*').eq('account_id', id).order('is_primary', {ascending:false}).order('name'),
-      sb.from('quotes').select('id,ref,quote_no,status,customer,address,postcode,total,sub,vat,job_type,options,accepted_sections,accepted_total,accepted_at,accepted_name,lines,state,created_at,updated_at,sent_at,created_by_name' + (ROLE==='admin' ? ',quote_costs(profit,margin)' : '')).eq('account_id', id).order('created_at', {ascending:false}),
+      sb.from('quotes').select('id,ref,quote_no,status,customer,address,postcode,total,sub,vat,job_type,options,accepted_sections,accepted_total,accepted_at,accepted_name,lines,state,created_at,updated_at,sent_at,created_by_name,valid_until,requote_at' + (ROLE==='admin' ? ',quote_costs(profit,margin)' : '')).eq('account_id', id).order('created_at', {ascending:false}),
       sb.from('addresses').select('id,key,line,postcode,notes,last_quoted').eq('account_id', id).order('last_quoted', {ascending:false, nullsFirst:false}),
       sb.from('account_comms').select('*').eq('account_id', id).order('occurred_at', {ascending:false}).limit(500)
     ]);
@@ -459,8 +459,8 @@ const ACCOUNTS = (()=>{
       <div class="qlist" style="margin-top:8px">${detail.quotes.map(q=>{
         const qc = Array.isArray(q.quote_costs) ? q.quote_costs[0] : q.quote_costs;
         const part = q.status==='accepted' && acceptedNames(q), multi = optionsOf(q).sections.length>1;
-        return `<div class="qitem"><div class="m"><b>${q.quote_no ? noLabel(q.quote_no) : esc(q.ref)}</b><small>${esc(q.address||'')}${q.postcode?' · '+esc(q.postcode):''}</small><small>${fmtD(q.created_at)} · ${esc(q.created_by_name||'')}${q.sent_at?' · sent '+fmtD(q.sent_at):''}</small>${part ? `<small class="fu-next ok">Accepted only: ${esc(part.join(', '))} · ${gbp(q.accepted_total)}</small>` : ''}</div>
-          <span class="pill ${q.status}">${part?'Part accepted':QST[q.status]||q.status}</span>
+        return `<div class="qitem"><div class="m"><b>${q.quote_no ? noLabel(q.quote_no) : esc(q.ref)}</b><small>${esc(q.address||'')}${q.postcode?' · '+esc(q.postcode):''}</small><small>${fmtD(q.created_at)} · ${esc(q.created_by_name||'')}${q.sent_at?' · sent '+fmtD(q.sent_at):''}</small>${part ? `<small class="fu-next ok">Accepted only: ${esc(part.join(', '))} · ${gbp(q.accepted_total)}</small>` : ''}${typeof quoteExpLine==='function' ? quoteExpLine(q) : ''}</div>
+          <span class="pill ${q.status}">${part?'Part accepted':typeof quoteExpired==='function' && quoteExpired(q) ? (q.requote_at ? 'Update asked' : 'Expired') : QST[q.status]||q.status}</span>
           <div class="v">${gbp(q.total||0)}${admin && qc ? `<small style="display:block;color:var(--muted);font-size:.72rem">${gbp(qc.profit)} · ${qc.margin}%</small>` : ''}</div>
           <div class="qacts">${(q.status==='sent'||q.status==='accepted') && multi ? `<button class="btn sm" type="button" data-acwork="${q.id}">${q.status==='accepted'?'Accepted work':'Part accept'}</button>` : ''}${q.status==='accepted' && typeof JOBS!=='undefined' ? `<button class="btn sm pri" type="button" data-mkjob="${q.id}">Make job</button>` : ''}<button class="btn sm" type="button" data-openq="${q.id}">Open</button></div></div>`;
       }).join('') || '<p class="hint">No quotes for this account yet.</p>'}</div></section>`;

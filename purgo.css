@@ -808,3 +808,9 @@ small.fu-next.ok{color:var(--good)!important;font-weight:600}
 .pt-hist .pt-gal{margin-top:8px}
 .pt-htbl td small{display:block;color:var(--muted)}
 .pt-st.warn{background:#fff4e0;color:#a5620b}
+/* portfolio: accepted work → jobs */
+.card.pf-acc{border-left:4px solid #2E8B57}
+.pf-acc .pf-tbl td small{display:block}
+.pf-linked{background:rgba(109,167,196,.12);border-radius:10px;padding:2px 12px 10px;margin-top:10px}
+.pt-accept-cta.pt-expired,.pt-acc.pt-expired{border-left:4px solid var(--warn, #d97706)}
+small.fu-next.due{color:var(--bad)!important}
