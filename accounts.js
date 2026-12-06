@@ -21,7 +21,7 @@ const ACCOUNTS = (()=>{
 
   let list = [], loaded = false, loading = false, err = '';
   let f = {q:'', kind:'', status:''}, sortKey = 'recent';
-  let cur = null, tab = 'overview', detail = null, composer = null, editContact = null, editAddr = null, pfForm = false, mergeOpen = false;
+  let cur = null, tab = 'overview', detail = null, composer = null, editContact = null, editAddr = null, pfForm = false, mergeOpen = false, pdOpen = null;
   let newAddrs = [{line:'', pc:''}];
 
   /* ---------- data ---------- */
@@ -50,7 +50,7 @@ const ACCOUNTS = (()=>{
       sb.from('accounts').select('*').eq('id', id).maybeSingle(),
       sb.from('account_contacts').select('*').eq('account_id', id).order('is_primary', {ascending:false}).order('name'),
       sb.from('quotes').select('id,ref,quote_no,status,customer,address,postcode,total,sub,vat,job_type,options,accepted_sections,accepted_total,accepted_at,accepted_name,lines,state,created_at,updated_at,sent_at,created_by_name,valid_until,requote_at,portfolio_site_id' + (ROLE==='admin' ? ',quote_costs(profit,margin)' : '')).eq('account_id', id).order('created_at', {ascending:false}),
-      sb.from('addresses').select('id,key,line,postcode,notes,last_quoted').eq('account_id', id).order('last_quoted', {ascending:false, nullsFirst:false}),
+      sb.from('addresses').select('id,key,line,postcode,notes,last_quoted,details').eq('account_id', id).order('last_quoted', {ascending:false, nullsFirst:false}),
       sb.from('account_comms').select('*').eq('account_id', id).order('occurred_at', {ascending:false}).limit(500)
     ]);
     for(const r of [a,c,q,p,m]) if(r.error) throw r.error;
@@ -410,8 +410,9 @@ const ACCOUNTS = (()=>{
         <section class="card">
           <div class="svc-head"><h2>${a.kind==='com'?'Sites':'Addresses'}</h2><button class="btn sm" type="button" id="acAddP">+ Add ${a.kind==='com'?'site':'address'}</button></div>
           <div class="qlist" style="margin-top:8px">
-          ${detail.props.map(p=> editAddr===p.id ? addrForm(p) : `<div class="qitem"><div class="m"><b>${esc(p.line||'(no address)')}</b><small>${esc(p.postcode||'')}${p.last_quoted?' · last quoted '+fmtD(p.last_quoted):''}</small>${p.notes?`<small>${esc(p.notes)}</small>`:''}</div><div></div>
-            <div class="qacts"><button class="btn sm" type="button" data-aedit="${p.id}">Edit</button><button class="btn sm pri" type="button" data-pquote="${p.id}">Quote</button></div></div>`).join('')}
+          ${detail.props.map(p=> editAddr===p.id ? addrForm(p) : `<div class="qitem"><div class="m"><b>${esc(p.line||'(no address)')}</b><small>${esc(p.postcode||'')}${p.last_quoted?' · last quoted '+fmtD(p.last_quoted):''}</small>${p.notes?`<small>${esc(p.notes)}</small>`:''}${PD.summary(p.details) ? `<small>${esc(PD.summary(p.details))}</small>` : ''}</div><div></div>
+            <div class="qacts"><button class="btn sm" type="button" data-aedit="${p.id}">Edit</button><button class="btn sm ${pdOpen===p.id?'pri':''}" type="button" data-adet="${p.id}">Details</button><button class="btn sm pri" type="button" data-pquote="${p.id}">Quote</button></div></div>
+            ${pdOpen===p.id ? `<div class="ac-pd" id="acPd"><p class="hint" style="margin:0">What's at this ${a.kind==='com'?'site':'address'}, so future quotes start filled in. Saves as you type.</p><div id="acPdEd"></div></div>` : ''}`).join('')}
           ${!detail.props.length && editAddr!=='new' ? `<p class="hint">${a.kind==='com'?'Sites':'Addresses'} appear here when you quote for this customer, or add one. A customer can have as many as you need — e.g. their home and a rental property.</p>` : ''}
           ${editAddr==='new' ? addrForm({}) : ''}
           </div>
@@ -646,6 +647,15 @@ const ACCOUNTS = (()=>{
       editAddr = null; await reload();
     };
     root().querySelectorAll('[data-pquote]').forEach(b=> b.onclick = ()=> newQuote(detail.props.find(p=>p.id===b.dataset.pquote)||null));
+    root().querySelectorAll('[data-adet]').forEach(b=> b.onclick = ()=>{ pdOpen = pdOpen===b.dataset.adet ? null : b.dataset.adet; renderDetail(); });
+    if($('acPdEd')){
+      const p = detail.props.find(x=>x.id===pdOpen); p.details = PD.norm(p.details);
+      const draw = ()=>{ $('acPdEd').innerHTML = PD.editor(p.details); PD.bind($('acPdEd'), p.details, redraw=>{
+        p.details.updated_at = new Date().toISOString(); p.details.updated_by = ME.name;
+        clearTimeout(draw.t); draw.t = setTimeout(async ()=>{ const r = await sb.from('addresses').update({details:p.details}).eq('id', p.id); if(r.error) flash('Details not saved: ' + r.error.message); }, redraw ? 0 : 800);
+        if(redraw) draw(); }); };
+      draw();
+    }
     // communication
     if($('cmNew')) $('cmNew').onclick = ()=>{ composer = {kind:'note'}; renderDetail(); };
     root().querySelectorAll('#ccKind button').forEach(b=> b.onclick = ()=>{ const body = $('cmBody').value; composer = Object.assign({}, composer, {kind:b.dataset.v}); renderDetail(); $('cmBody').value = body; });
@@ -688,6 +698,7 @@ const ACCOUNTS = (()=>{
     if(typeof setQuoteAccount==='function') setQuoteAccount(a.id, a.name, a.account_no);
     ['pc','addr','cust'].forEach(id=> $(id) && $(id).dispatchEvent(new Event('input', {bubbles:true})));
     document.querySelectorAll('.sugg').forEach(s=>s.hidden = true);
+    if(prop && prop.details && !PD.empty(prop.details)){ PD.toQuote(prop.details); show('quote'); flash(`New quote for ${a.name} – filled in from the ${a.kind==='com'?'site':'address'} details`); return; }
     show('quote'); flash(`New quote for ${a.name}`);
   }
 
