@@ -6,6 +6,7 @@
 //   {action:"accept",   token, name, note, sections?} -> marks it Accepted (optionally only some sections), logs it, alerts the Portal
 //   {action:"decline",  token, note}                  -> marks it Declined, same
 //   {action:"question", token, name, note}            -> logs the question and alerts the Portal
+//   {action:"requote",  token, name, note}            -> an expired quote: asks for an updated one (once), alerts the Portal
 import { cors, reply, serviceClient, trySend, simpleHtml, cleanEmails } from "../_shared/gmail.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -48,22 +49,23 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || "view"), token = String(body.token || "");
     if (!UUID.test(token)) return reply({ error: "This link isn't valid. Please check you copied all of it." }, 404);
-    const { data: q } = await db.from("quotes").select("id,quote_no,status,customer,address,postcode,email,total,sub,vat,job_type,lines,options,accepted_sections,accepted_total,customer_html,shared_at,sent_at,viewed_at,accepted_at,accepted_name,declined_at,account_id")
+    const { data: q } = await db.from("quotes").select("id,quote_no,status,customer,address,postcode,email,total,sub,vat,job_type,lines,options,accepted_sections,accepted_total,customer_html,shared_at,sent_at,viewed_at,accepted_at,accepted_name,declined_at,account_id,valid_until,requote_at")
       .eq("share_token", token).maybeSingle();
     if (!q || !q.customer_html) return reply({ error: "We couldn't find this quote. It may have been replaced by a newer one — please call us on 07930 877034." }, 404);
 
     const dev = !/iixqkqkmdholetujuqin/.test(Deno.env.get("SUPABASE_URL") || "");
     const ref = label(q.quote_no, dev);
-    const from = new Date(q.sent_at || q.shared_at || Date.now());
-    const validUntil = new Date(from.getTime() + VALID_DAYS * 864e5);
-    const expired = Date.now() > validUntil.getTime() + 864e5 && q.status !== "accepted";
+    // valid until the end of valid_until (UK time); set each time the quote is emailed (supabase/quote-expiry.sql)
+    const ukDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+    const validUntil: string = q.valid_until || ukDay(new Date(new Date(q.sent_at || q.shared_at || Date.now()).getTime() + VALID_DAYS * 864e5));
+    const expired = ukDay(new Date()) > validUntil && q.status !== "accepted";
     let minRes = 0;
     if (!q.options?.sections && q.job_type !== "com") { const { data: st } = await db.from("settings").select("value").eq("key", "rates").maybeSingle(); minRes = +(st?.value?.minRes) || 0; }
     const opt = optionsOf(q, minRes);
     // only offer a choice when there's more than one service on the quote
     const choice = opt.sections.length > 1 ? { sections: opt.sections, fixed: opt.fixed, adj: opt.adj, min: opt.min, vatRate: opt.vatRate, sub: opt.sub, vat: opt.vat, total: opt.total } : null;
     const view = () => ({ ref, customer: q.customer, address: [q.address, q.postcode].filter(Boolean).join(", "), total: q.total, html: q.customer_html,
-      status: q.status, acceptedAt: q.accepted_at, acceptedName: q.accepted_name, declinedAt: q.declined_at, validUntil: validUntil.toISOString(), expired,
+      status: q.status, acceptedAt: q.accepted_at, acceptedName: q.accepted_name, declinedAt: q.declined_at, validUntil, expired, requoteAt: q.requote_at || null,
       choice, acceptedSections: q.accepted_sections || null, acceptedTotal: q.accepted_total ?? null });
 
     const log = async (body: string, subject: string) => {
@@ -94,7 +96,7 @@ Deno.serve(async (req) => {
 
     if (action === "accept") {
       if (q.status === "accepted") return reply(view());
-      if (expired) return reply({ error: "This quote has expired. Use 'Ask a question' and we'll update it for you." }, 400);
+      if (expired) return reply({ error: "This quote has expired. Press 'Request an updated quote' and we'll send you an up-to-date price." }, 400);
       if (!name) return reply({ error: "Please type your name to accept." }, 400);
       // which services they want (all of them unless the page sent a choice)
       const valid = opt.sections.map((s) => s.name);
@@ -137,6 +139,22 @@ Deno.serve(async (req) => {
       await alert("quote_question", `Question about ${ref} from ${name || q.customer || "a customer"}`, note.slice(0, 160));
       await tellPurgo(`Question about ${ref} – ${q.customer || ""}`, [`${name || "The customer"} asked about ${ref}:`, note, q.email ? `Reply to: ${q.email}` : ""].filter(Boolean));
       return reply({ ...view(), asked: true });
+    }
+
+    if (action === "requote") {
+      if (q.status === "accepted") return reply(view());
+      if (!expired) return reply({ error: "This quote is still valid – you can accept it below." }, 400);
+      if (q.requote_at) return reply({ ...view(), requoted: true });
+      const now = new Date().toISOString();
+      const { error } = await db.from("quotes").update({ requote_at: now, requote_note: note || null }).eq("id", q.id);
+      if (error) throw error;
+      q.requote_at = now;
+      const who = name || q.customer || "The customer";
+      await log(`${who} asked for an updated quote (${ref} expired on ${new Date(validUntil).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}).${note ? "\n\n" + note : ""}`, `Updated quote requested: ${ref}`);
+      await alert("quote_requote", `${who} asked for an updated quote`, `${ref}${q.address ? " · " + q.address : ""}${note ? " · " + note.slice(0, 140) : ""}`);
+      await tellPurgo(`Updated quote requested: ${ref} – ${q.customer || ""}`, [`${who} asked for an updated version of ${ref} (${gbp(q.total)}), which has expired.`,
+        note ? `Their note: ${note}` : "", q.email ? `Reply to: ${q.email}` : "", "Check the prices in the Portal and email the quote again – that gives them a new 30 days."].filter(Boolean));
+      return reply({ ...view(), requoted: true });
     }
 
     return reply({ error: "Unknown action" }, 400);

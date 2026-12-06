@@ -8,6 +8,9 @@
 -- While a property has a live job, its status and dates are set only from the job (the report and photos stay editable).
 -- Safe to re-run.
 
+-- (customer_account below also lists quote expiry: see quote-expiry.sql)
+alter table public.quotes add column if not exists valid_until date;
+alter table public.quotes add column if not exists requote_at timestamptz;
 alter table public.jobs add column if not exists portfolio_site_id uuid references public.portfolio_sites(id) on delete set null;
 create index if not exists jobs_portfolio_site on public.jobs (portfolio_site_id) where portfolio_site_id is not null;
 
@@ -167,6 +170,7 @@ begin
                     and coalesce(s.data->>'status','') <> 'noquote' and coalesce(s.data->'job'->>'status','') <> 'na'
                     and not exists (select 1 from portfolio_sites k where k.portfolio_id = p.id and k.data->>'parentId' = s.id::text)),
         'done', (select count(*) from portfolio_sites s where s.portfolio_id = p.id and s.data->'job'->>'status' = 'done'),
+        'valid', public.portfolio_quote_expires(p.customer_quote, p.settings),
         'to_accept', (select count(*) from jsonb_array_elements(case when jsonb_typeof(p.customer_quote->'items') = 'array' then p.customer_quote->'items' else '[]'::jsonb end) i
                       where not exists (select 1 from portfolio_sites s where s.id::text = i->>'id' and s.accepted_at is not null))
       ) order by p.name) from portfolios p where p.account_id = a.id), '[]'::jsonb),
@@ -183,7 +187,7 @@ begin
         order by v.date desc limit 400) x(v)), '[]'::jsonb),
     'quotes', coalesce((select jsonb_agg(jsonb_build_object('id', q.id, 'no', q.quote_no, 'ref', q.ref, 'address', q.address, 'postcode', q.postcode,
         'total', coalesce(case when q.status = 'accepted' then q.accepted_total end, q.total), 'status', q.status, 'shared', coalesce(q.shared_at, q.sent_at, q.created_at),
-        'accepted', q.accepted_at, 'token', q.share_token) order by coalesce(q.shared_at, q.sent_at, q.created_at) desc)
+        'accepted', q.accepted_at, 'token', q.share_token, 'valid', q.valid_until, 'requote', q.requote_at) order by coalesce(q.shared_at, q.sent_at, q.created_at) desc)
       from quotes q where q.account_id = a.id and q.share_token is not null and q.status in ('sent','accepted','declined')), '[]'::jsonb),
     'invoices', coalesce((select jsonb_agg(jsonb_build_object('id', i.id, 'no', i.invoice_no, 'date', i.issue_date, 'due', i.due_date, 'total', i.total, 'paid', i.paid,
         'status', i.status, 'token', i.share_token) order by i.issue_date desc, i.invoice_no desc)

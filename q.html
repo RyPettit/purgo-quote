@@ -42,7 +42,7 @@ input:focus,textarea:focus{outline:2px solid var(--sky);outline-offset:1px}
 .total b{font-size:1.6rem}
 .fine{color:var(--muted);font-size:.85rem;margin:10px 0 0}
 .pick{margin:12px 0 4px}
-.pick h2{font-size:1rem;margin:0 0 4px}
+.pick h2,#rqForm h2{font-size:1rem;margin:0 0 4px}
 .sec{display:flex;align-items:center;gap:12px;margin:8px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:10px;font-size:1rem;font-weight:600;color:var(--navy);cursor:pointer;background:#f7fbfd}
 .sec input{width:22px;height:22px;flex:0 0 22px;margin:0;accent-color:var(--navy)}
 .sec span{flex:1}.sec b{font-variant-numeric:tabular-nums}
@@ -82,6 +82,16 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;margin-top:24px}
         <div class="row"><button class="btn pri big" type="submit" id="acceptBtn">Accept this quote</button></div>
         <p class="fine">By accepting, you're asking Purgō to carry out the work in this quote. We'll contact you to arrange a date. You can still change your mind before the work is booked.</p>
         <p class="err" id="acceptErr" hidden></p>
+      </form>
+      <form id="rqForm" hidden>
+        <h2>Request an updated quote</h2>
+        <p class="sub">Prices can change, so we'll check this quote and send you an up-to-date one – usually within a couple of working days.</p>
+        <label for="rqName">Your name</label>
+        <input id="rqName" autocomplete="name" required>
+        <label for="rqNote">Anything we should know? <span style="font-weight:400">(optional)</span></label>
+        <textarea id="rqNote" rows="3" placeholder="e.g. any changes to the work, when you'd like it done"></textarea>
+        <div class="row"><button class="btn pri big" type="submit">Request an updated quote</button></div>
+        <p class="err" id="rqErr" hidden></p>
       </form>
       <div class="links noprint"><button class="link" type="button" id="askOpen">Ask a question</button><button class="link" type="button" id="decOpen">No thanks</button><button class="link" type="button" onclick="print()">Print or save as PDF</button></div>
       <form id="askForm" hidden>
@@ -152,6 +162,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;margin-top:24px}
     const open = Q.status!=='accepted' && Q.status!=='declined' && !Q.expired;
     $('acceptCard').hidden = !open && Q.status!=='declined' && !Q.expired;
     $('acceptForm').hidden = !open;
+    $('rqForm').hidden = !(Q.expired && Q.status!=='declined' && !Q.requoteAt);
     $('pick').hidden = !(open && Q.choice);
     if(open && Q.choice && !$('secs').children.length){
       const esc = t => String(t).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -164,11 +175,13 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;margin-top:24px}
     updTotal();
     if(Q.status==='accepted'){ b.hidden = false; b.classList.add('good'); b.textContent = `Accepted${part?': '+Q.acceptedSections.join(', '):''}${Q.acceptedName?' by '+Q.acceptedName:''} on ${day(Q.acceptedAt||Date.now())}. Thank you — we'll be in touch to arrange a date.`; }
     else if(Q.status==='declined'){ b.hidden = false; b.classList.add('bad'); b.textContent = 'You declined this quote. If you change your mind, ask us a question below or call 07930 877034.'; }
-    else if(Q.expired){ b.hidden = false; b.classList.add('warn'); b.textContent = `This quote expired on ${day(Q.validUntil)}. Ask us a question below and we'll send you an up-to-date price.`; }
+    else if(Q.expired && Q.requoteAt){ b.hidden = false; b.classList.add('good'); b.textContent = `Thanks – you asked for an updated quote on ${day(Q.requoteAt)}. We'll check the prices and send you a new one shortly.`; }
+    else if(Q.expired){ b.hidden = false; b.classList.add('warn'); b.textContent = `This quote expired on ${day(Q.validUntil)}. Request an updated quote below and we'll send you an up-to-date price.`; }
     $('validTxt').textContent = open ? `Valid until ${day(Q.validUntil)}.` : '';
     $('decOpen').hidden = !open;
     if(msg){ b.hidden = false; b.className = 'banner good'; b.textContent = msg; window.scrollTo({top:0, behavior:'smooth'}); }
     if(!$('name').value && Q.customer) $('name').value = Q.customer;
+    if(!$('rqName').value && Q.customer) $('rqName').value = Q.customer;
   }
   const busy = (form, on) => form.querySelectorAll('button').forEach(x=>x.disabled = on);
   const fail = (id, e) => { $(id).hidden = false; $(id).textContent = e.message || String(e); };
@@ -182,6 +195,9 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;margin-top:24px}
     busy(e.target, false); updTotal(); };
   $('askForm').onsubmit = async e=>{ e.preventDefault(); $('askErr').hidden = true; busy(e.target, true);
     try{ Q = await call('question', {name:$('name').value, note:$('askNote').value}); $('askNote').value = ''; show(null); render('Thanks — your question has been sent. We\'ll get back to you shortly.'); }catch(x){ fail('askErr', x); }
+    busy(e.target, false); };
+  $('rqForm').onsubmit = async e=>{ e.preventDefault(); $('rqErr').hidden = true; busy(e.target, true);
+    try{ Q = await call('requote', {name:$('rqName').value, note:$('rqNote').value}); render(); window.scrollTo({top:0, behavior:'smooth'}); }catch(x){ fail('rqErr', x); }
     busy(e.target, false); };
   $('decForm').onsubmit = async e=>{ e.preventDefault(); $('decErr').hidden = true; busy(e.target, true);
     try{ Q = await call('decline', {note:$('decNote').value}); show(null); render(); }catch(x){ fail('decErr', x); }
