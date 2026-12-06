@@ -639,7 +639,7 @@ const JOBS = (()=>{
       ${J.jobs.map(j=> acc.editing===j.id ? jobForm(d, j) : `<div class="qitem jb-acj ${j.status}"><div class="m"><b>${esc(SVC[j.service])}${j.title?` <span class="hint">· ${esc(j.title)}</span>`:''}</b><small>JB-${j.job_no} · ${esc(where(j)||'no address')}</small>
           <small>${freqLabel(j.frequency_weeks, j.monthly)}${j.round_id?' · '+esc((rounds.find(r=>r.id===j.round_id)||{}).name||'round'):''} · ${calDot(j.calendar_id)}${esc(calName(j.calendar_id))} · <b class="${j.status==='active'&&!bookedOf(j.id).length&&(!j.next_due||j.next_due<=addDays(today(),horizon))?'jb-od':''}">${jobState(j)}</b></small>${j.notes?`<small>Access: ${esc(j.notes)}</small>`:''}</div>
           <div class="v">${gbp(+j.price||0)}${discText(j)?`<small>${esc(discText(j))}</small>`:''}${+j.first_surcharge>0?`<small>+ ${gbp(+j.first_surcharge)} first clean</small>`:''}</div>
-          <div class="qacts">${j.status==='active' ? `<button class="btn sm ${bookedOf(j.id).length?'':'pri'}" type="button" data-jbook="${j.id}">${bookedOf(j.id).length?'Book another':'Book'}</button>` : ''}<button class="btn sm" type="button" data-jedit="${j.id}">Edit</button></div>
+          <div class="qacts">${j.status==='active' ? `<button class="btn sm ${bookedOf(j.id).length?'':'pri'}" type="button" data-jbook="${j.id}">${bookedOf(j.id).length?'Book another':'Book'}</button>` : ''}<button class="btn sm" type="button" data-jrep="${j.id}">Report</button><button class="btn sm" type="button" data-jedit="${j.id}">Edit</button></div>
           ${acc.bookFor===j.id ? `<div class="fields jb-move wide"><label class="f">Date<input type="date" id="jbDate" value="${j.next_due && j.next_due>today() ? j.next_due : addDays(today(),1)}"></label><label class="f">Time<input type="time" id="jbTime"></label><label class="f">Calendar<select id="jbCal">${calOpts(j.calendar_id || (defCal()||{}).id)}</select></label>
             <div class="vb-actions wide"><button class="btn sm" type="button" id="jbCancel">Cancel</button><button class="btn sm pri" type="button" id="jbGo">Book visit</button></div></div>` : ''}</div>`).join('')}
       ${!J.jobs.length && acc.editing!=='new' ? `<p class="hint">No jobs yet. Add their regular window clean or a one-off job here${d.quotes.some(q=>q.status==='accepted') ? ', or press Make job on an accepted quote' : ''}.</p>` : ''}
@@ -654,6 +654,7 @@ const JOBS = (()=>{
     const again = async soft=>{ if(soft===true){ ACCOUNTS.rerender(); return; } await reload(); };
     if($('jaNew')) $('jaNew').onclick = ()=>{ acc.editing = 'new'; acc.prefill = null; again(true); };
     el.querySelectorAll('[data-jedit]').forEach(b=> b.onclick = ()=>{ acc.editing = b.dataset.jedit; acc.bookFor = null; again(true); });
+    el.querySelectorAll('[data-jrep]').forEach(b=> b.onclick = ()=> report(b.dataset.jrep));
     el.querySelectorAll('[data-jbook]').forEach(b=> b.onclick = ()=>{ acc.bookFor = acc.bookFor===b.dataset.jbook ? null : b.dataset.jbook; again(true); });
     if($('jbGo')){
       $('jbCancel').onclick = ()=>{ acc.bookFor = null; again(true); };
@@ -702,12 +703,125 @@ const JOBS = (()=>{
     return {base_price:base, price:jobNet(base, type, val), discount_type:val ? type : null, discount_value:val, discount_note:val ? ($('jfDR').value.trim()||null) : null};
   }
   function startFromQuote(qt, names, withFixed){ acc.editing = 'new'; acc.prefill = prefillFromQuote(qt, names, withFixed); acc.bookFor = null; }
+
+  /* ---------- the job's customer report (supabase/job-reports.sql) ----------
+     The report and photos live with the job: written up over as many visits as the job takes (photos taken on
+     Today land here too), shown to the customer when ticked, then filed into the work history when the work is
+     finished so the job starts a fresh report for its next visit. */
+  const COND = [['light','Light – routine debris'],['moderate','Moderate – full in places'],['heavy','Heavy – blocked / overflowing'],['veg','Vegetation growing']];
+  const WORK_DEF = {gutters:'All gutters cleared of moss, leaves and debris. Outlets and downpipes checked and flushed. Waste bagged and removed from site.', windows:'Windows, frames and sills cleaned.', roof:'Roof cleaned.', pressure:'Hard surfaces pressure washed.'};
+  const PB = 'visit-photos';
+  let rp = null;   // the open report: {job, visits, photos, filed, urls, onClose}
+  async function report(jobId, onClose){
+    let host = $('jrModal');
+    if(!host){ host = document.createElement('div'); host.id = 'jrModal'; host.className = 'jr-modal'; document.body.appendChild(host); }
+    host.hidden = false; host.innerHTML = `<div class="jr-box card"><p class="hint">Loading the job…</p></div>`;
+    document.body.classList.add('jr-open');
+    const [j, v, ph, fr] = await Promise.all([
+      sb.from('jobs').select('id,job_no,account_id,service,title,line,postcode,price,frequency_weeks,monthly,status,report,report_shared,portfolio_site_id,accounts(name)').eq('id', jobId).maybeSingle(),
+      sb.from('visits').select('id,date,start_time,status,skip_reason,notes').eq('job_id', jobId).order('date', {ascending:false}).limit(60),
+      sb.from('visit_photos').select('id,visit_id,kind,path,caption,name,share,report_id,created_at').eq('job_id', jobId).order('created_at'),
+      sb.from('job_reports').select('id,done_on,service,report,shared,created_by_name,created_at').eq('job_id', jobId).order('created_at', {ascending:false})]);
+    if(j.error || !j.data){ host.innerHTML = `<div class="jr-box card"><p class="note b">Could not open the job: ${esc((j.error||{}).message||'not found')}</p><button class="btn" type="button" data-jrclose>Close</button></div>`; bindClose(); return; }
+    rp = {job:j.data, visits:v.data||[], photos:ph.data||[], filed:fr.data||[], urls:{}, onClose};
+    rp.job.report = Object.assign({work:'', condition:'', issues:'', recommend:''}, rp.job.report||{});
+    await signAll(); drawReport();
+  }
+  async function signAll(){
+    const need = rp.photos.map(p=>p.path).filter(x=>!rp.urls[x]);
+    if(!need.length) return;
+    const {data} = await sb.storage.from(PB).createSignedUrls(need, 60*60*6);
+    (data||[]).forEach(d=>{ if(d.signedUrl) rp.urls[d.path] = d.signedUrl; });
+  }
+  function bindClose(){
+    const host = $('jrModal');
+    host.querySelectorAll('[data-jrclose]').forEach(b=> b.onclick = closeReport);
+    host.onclick = e=>{ if(e.target===host) closeReport(); };
+  }
+  function closeReport(){ const host = $('jrModal'); if(host){ host.hidden = true; host.innerHTML = ''; } document.body.classList.remove('jr-open'); const cb = rp && rp.onClose; rp = null; if(cb) cb(); }
+  function drawReport(){
+    const J = rp.job, r = J.report, cur = rp.photos.filter(p=>!p.report_id), vById = Object.fromEntries(rp.visits.map(x=>[x.id, x]));
+    const done = rp.visits.filter(x=>x.status==='done'), booked = rp.visits.filter(x=>x.status==='booked');
+    const tile = p => { const u = rp.urls[p.path], vis = p.visit_id && vById[p.visit_id];
+      return `<div class="pf-ph ${p.share?'shared':''}"><span class="pf-stage">${p.kind==='before'?'Before':p.kind==='after'?'After':p.kind==='file'?'Document':'Photo'}</span>
+        ${p.kind==='file' ? `<a class="jr-doc" href="${esc(u||'#')}" target="_blank" rel="noopener">📄 ${esc(p.name||'Document')}</a>` : u ? `<img src="${esc(u)}" alt="" loading="lazy" data-jrfull="${esc(u)}">` : '<div class="hint">…</div>'}
+        <small class="hint" style="display:block;margin:2px 0">${vis ? fmtDate(vis.date) : 'Added on the job'}</small>
+        <input class="jr-cap" data-jrcap="${p.id}" value="${esc(p.caption||'')}" placeholder="Caption (optional)">
+        <div class="jr-ph-acts"><button type="button" class="btn sm ${p.share?'pri':''}" data-jrshare="${p.id}">${p.share?'✓ Customer sees it':'Show customer'}</button><button type="button" class="btn sm del" data-jrdel="${p.id}" title="Delete">✕</button></div></div>`; };
+    $('jrModal').innerHTML = `<div class="jr-box card">
+      <div class="pf-maphead"><div><p class="hint" style="margin:0">JOB JB-${J.job_no} · ${esc((J.accounts||{}).name||'')}</p><h2 class="vtitle" style="margin:2px 0 0;font-size:1.25rem">${esc(SVC[J.service]||'Job')}${J.title?' – '+esc(J.title):''}</h2>
+        <p class="sub" style="margin:2px 0 0">${esc([J.line, J.postcode].filter(Boolean).join(', '))} · ${freqLabel(J.frequency_weeks, J.monthly)} · ${gbp(+J.price||0)}</p></div><button class="btn" type="button" data-jrclose>Close</button></div>
+      <p class="hint" style="margin:10px 0 0">${done.length ? `Last done ${fmtDate(done[0].date)}` : 'Not done yet'}${booked.length ? ` · next booked ${fmtDate(booked[booked.length-1].date)}` : ''}. Write the report up over as many visits as the job takes; photos taken on Today appear here too.</p>
+      <h3 class="pf-h4">Customer report</h3>
+      <label class="f">Work carried out<textarea data-jrr="work" rows="2" placeholder="${esc(WORK_DEF[J.service]||'What was done')}">${esc(r.work)}</textarea></label>
+      ${J.service==='gutters' ? `<div class="fields" style="margin-top:8px"><label class="f">Gutter condition found<select data-jrr="condition"><option value="">–</option>${COND.map(([k,l])=>`<option value="${k}" ${r.condition===k?'selected':''}>${l}</option>`).join('')}</select></label></div>` : ''}
+      <label class="f" style="margin-top:8px">Defects / issues found<textarea data-jrr="issues" rows="2" placeholder="Leave blank if none">${esc(r.issues)}</textarea></label>
+      <label class="f" style="margin-top:8px">Recommendations<textarea data-jrr="recommend" rows="2" placeholder="e.g. Replace downpipe guard at rear; quote to follow">${esc(r.recommend)}</textarea></label>
+      <label class="ck" style="margin-top:10px"><input type="checkbox" id="jrShareRep" ${J.report_shared?'checked':''}>Show this report to the customer${J.portfolio_site_id?'':' <small class="hint">(customers see reports on portfolio properties)</small>'}</label>
+      <h3 class="pf-h4">Photos &amp; documents <small>${cur.length} · ${cur.filter(p=>p.share).length} shown to the customer</small></h3>
+      <div class="pf-lenbar"><button class="btn sm" type="button" data-jrpick="before">+ Before photos</button><button class="btn sm" type="button" data-jrpick="after">+ After photos</button><button class="btn sm" type="button" data-jrpick="file">+ Document (PDF)</button><span class="hint" style="margin:0">Only items marked <b>Customer sees it</b> appear in their portal.</span></div>
+      ${cur.length ? `<div class="pf-gal pf-jgal">${cur.map(tile).join('')}</div>` : '<p class="hint">None yet.</p>'}
+      <div class="pf-next" style="margin-top:14px"><div><b>Work finished?</b><small>File this report and its photos into the work history${J.portfolio_site_id?' (the customer sees it there if it\'s shared)':''}. The job then starts a fresh report for its next visit.</small></div><button class="btn pri" type="button" id="jrFile">File to work history</button></div>
+      ${rp.filed.length ? `<h3 class="pf-h4">Filed reports</h3><div class="qlist">${rp.filed.map(f=>`<div class="qitem"><div class="m"><b>${fmtDate(f.done_on)} · ${esc(f.service||'')}</b><small>${esc((f.report||{}).work||'')}${(f.report||{}).issues?' · Defects: '+esc(f.report.issues):''}</small><small>${rp.photos.filter(p=>p.report_id===f.id).length} photo${rp.photos.filter(p=>p.report_id===f.id).length===1?'':'s'} · filed by ${esc(f.created_by_name||'')}</small></div><span class="pill ${f.shared?'accepted':'draft'}">${f.shared?'Customer sees it':'Not shared'}</span></div>`).join('')}</div>` : ''}
+      <input type="file" id="jrFileIn" hidden multiple>
+      <div class="pf-lb" id="jrLb" hidden><img alt=""></div>
+    </div>`;
+    bindClose(); bindReport();
+  }
+  let rpSave = null;
+  function saveReport(delay){
+    clearTimeout(rpSave);
+    rpSave = setTimeout(async ()=>{ if(!rp) return; const {error} = await sb.from('jobs').update({report:rp.job.report, report_shared:rp.job.report_shared}).eq('id', rp.job.id); if(error) flash('Report not saved: ' + error.message); }, delay);
+  }
+  function bindReport(){
+    const host = $('jrModal'), J = rp.job;
+    host.querySelectorAll('[data-jrr]').forEach(e=> e.addEventListener(e.tagName==='SELECT'?'change':'input', ()=>{ J.report[e.dataset.jrr] = e.value; saveReport(700); }));
+    $('jrShareRep').onchange = e=>{ J.report_shared = e.target.checked; saveReport(0); flash(J.report_shared ? 'The customer can see this report' : 'Report hidden from the customer'); };
+    host.querySelectorAll('[data-jrcap]').forEach(e=> e.addEventListener('input', ()=>{ const p = rp.photos.find(x=>x.id===e.dataset.jrcap); p.caption = e.value; clearTimeout(e._t); e._t = setTimeout(()=> sb.from('visit_photos').update({caption:p.caption||null}).eq('id', p.id), 700); }));
+    host.querySelectorAll('[data-jrshare]').forEach(b=> b.onclick = async ()=>{ const p = rp.photos.find(x=>x.id===b.dataset.jrshare); const {error} = await sb.from('visit_photos').update({share:!p.share}).eq('id', p.id); if(error){ flash(error.message); return; } p.share = !p.share; drawReport(); });
+    host.querySelectorAll('[data-jrdel]').forEach(b=> b.onclick = async ()=>{
+      if(!confirmInline('jrd'+b.dataset.jrdel, 'Press again to delete it')) return;
+      const p = rp.photos.find(x=>x.id===b.dataset.jrdel);
+      const {error} = await sb.from('visit_photos').delete().eq('id', p.id); if(error){ flash(error.message); return; }
+      sb.storage.from(PB).remove([p.path]).catch(()=>{}); rp.photos = rp.photos.filter(x=>x!==p); drawReport(); });
+    host.querySelectorAll('[data-jrfull]').forEach(i=> i.onclick = ()=>{ const lb = $('jrLb'); lb.querySelector('img').src = i.dataset.jrfull; lb.hidden = false; });
+    $('jrLb').onclick = ()=> $('jrLb').hidden = true;
+    const inp = $('jrFileIn'); let kind = 'after';
+    host.querySelectorAll('[data-jrpick]').forEach(b=> b.onclick = ()=>{ kind = b.dataset.jrpick; inp.accept = kind==='file' ? 'application/pdf,image/*' : 'image/*'; inp.value = ''; inp.click(); });
+    inp.onchange = async ()=>{
+      const files = [...inp.files]; if(!files.length) return;
+      flash(`Uploading ${files.length}…`); let n = 0;
+      for(const f of files){
+        try{
+          const pdf = f.type==='application/pdf', blob = pdf ? f : await shrinkImg(f), ext = pdf ? 'pdf' : 'jpg';
+          const path = `${J.account_id||'none'}/job-${J.id}/${kind}-${Date.now()}-${Math.random().toString(36).slice(2,7)}.${ext}`;
+          const up = await sb.storage.from(PB).upload(path, blob, {contentType: pdf ? 'application/pdf' : 'image/jpeg', upsert:false}); if(up.error) throw up.error;
+          const {data, error} = await sb.from('visit_photos').insert({job_id:J.id, account_id:J.account_id, kind: kind==='file' && !pdf ? 'other' : kind, path, name: kind==='file' ? f.name : null, created_by_name:ME.name}).select('id,visit_id,kind,path,caption,name,share,report_id,created_at').single();
+          if(error) throw error; rp.photos.push(data); n++;
+        }catch(e){ flash('Upload failed: ' + (e.message||e)); }
+      }
+      await signAll(); drawReport(); if(n) flash(`${n} added`);
+    };
+    $('jrFile').onclick = async ()=>{
+      if(!confirmInline('jrfile', 'Press again to file this report into the work history and start a fresh one')) return;
+      clearTimeout(rpSave); await sb.from('jobs').update({report:J.report, report_shared:J.report_shared}).eq('id', J.id);
+      const {error} = await sb.rpc('job_file_report', {p_job:J.id});
+      if(error){ flash(error.message); return; }
+      flash('Filed to the work history – ready for the next visit'); const id = J.id, cb = rp.onClose; await report(id, cb);
+    };
+  }
+  async function shrinkImg(file){
+    try{ const bmp = await createImageBitmap(file), k = Math.min(1, 1600/Math.max(bmp.width, bmp.height)), cv = document.createElement('canvas');
+      cv.width = Math.round(bmp.width*k); cv.height = Math.round(bmp.height*k); cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+      return await new Promise(r=> cv.toBlob(b=> r(b||file), 'image/jpeg', .82)); }catch(e){ return file; }
+  }
+
   // a new job for a portfolio property: the account page opens next (which resets), so it's held until then
   let pendingProp = null;
   function startForProperty(accId, p){ pendingProp = {acc:accId, p}; }
   function resetAccount(){ acc = {editing:null, prefill:null, bookFor:null}; moving = null; }
 
-  return {onShow, refresh, loadAccount, accountHTML, wireAccount, startFromQuote, startForProperty, resetAccount, kick,
+  return {onShow, refresh, loadAccount, accountHTML, wireAccount, startFromQuote, startForProperty, resetAccount, kick, report,
     reset:()=>{ loaded = false; cals = []; rounds = []; jobs = []; visits = []; openRound = null; sel.clear(); }};
 })();
 if(typeof ME!=='undefined' && ME && !document.getElementById('view-jobs').hidden) JOBS.onShow();

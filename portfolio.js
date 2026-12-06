@@ -257,14 +257,19 @@ const PORTFOLIO = (()=>{
   async function loadPJobs(){
     pjobs = {};
     if(!cur || !cur.account_id) return;
-    const {data} = await sb.from('jobs').select('id,job_no,status,price,portfolio_site_id,service,title,frequency_weeks,monthly,next_due').eq('account_id', cur.account_id).not('portfolio_site_id', 'is', null);
-    pwork = {quotes:{}, jobs:{}, next:{}, last:{}};
+    const {data} = await sb.from('jobs').select('id,job_no,status,price,portfolio_site_id,service,title,frequency_weeks,monthly,next_due,report,report_shared').eq('account_id', cur.account_id).not('portfolio_site_id', 'is', null);
+    pwork = {quotes:{}, jobs:{}, next:{}, last:{}, filed:{}, photos:{}};
     (data||[]).forEach(j=>{ (pwork.jobs[j.portfolio_site_id] = pwork.jobs[j.portfolio_site_id] || []).push(j); });
     const ids = (data||[]).map(j=>j.id);
     if(ids.length){
       const v = await sb.from('visits').select('job_id,date,start_time,status').in('job_id', ids).in('status', ['booked','done']).order('date');
       const t = new Date().toISOString().slice(0,10);
       (v.data||[]).forEach(x=>{ if(x.status==='booked' && x.date>=t && !pwork.next[x.job_id]) pwork.next[x.job_id] = x; if(x.status==='done') pwork.last[x.job_id] = x.date; });
+      // the job's report: photos waiting on it, and reports already filed into the work history (supabase/job-reports.sql)
+      const [ph, fr] = await Promise.all([sb.from('visit_photos').select('job_id,share,report_id').in('job_id', ids),
+        sb.from('job_reports').select('id,job_id,portfolio_site_id,done_on,service,report,shared,created_by_name').in('job_id', ids).order('done_on', {ascending:false})]);
+      (ph.data||[]).forEach(x=>{ const k = x.report_id || x.job_id; const o = pwork.photos[k] = pwork.photos[k] || {n:0, shared:0}; o.n++; if(x.share) o.shared++; });
+      (fr.data||[]).forEach(x=>{ if(x.portfolio_site_id) (pwork.filed[x.portfolio_site_id] = pwork.filed[x.portfolio_site_id] || []).push(x); });
     }
     const q = await sb.from('quotes').select('id,ref,quote_no,status,total,accepted_total,created_at,sent_at,valid_until,requote_at,viewed_at,portfolio_site_id').eq('account_id', cur.account_id).not('portfolio_site_id', 'is', null).order('created_at', {ascending:false});
     (q.data||[]).forEach(x=>{ (pwork.quotes[x.portfolio_site_id] = pwork.quotes[x.portfolio_site_id] || []).push(x); });
@@ -471,7 +476,7 @@ const PORTFOLIO = (()=>{
       </div>
       <div class="col">
         ${workCard(s)}
-        ${jobCard(s)}
+        ${historyCard(s)}
         <section class="card"><div class="pf-maphead"><h3 style="margin:0">Live Google views</h3><span class="hint" style="margin:0">Drag to look around · <a href="${L.street}" target="_blank" rel="noopener">open in Google Maps ↗</a></span></div>
           <div class="pf-live"><div id="pfMap" class="pf-livebox"></div><div id="pfPano" class="pf-livebox"></div></div>
           <p class="hint" id="pfMapMsg">${s.lat&&s.lng?'':'No location pinned yet – the map will search by address.'}</p>
@@ -611,6 +616,8 @@ const PORTFOLIO = (()=>{
     const st = acc ? ['Accepted','done'] : exp ? ['Expired','bad'] : ['Waiting for the customer','warn'];
     return `<div class="qitem"><div class="m"><b>Portfolio quote${q.ref?' '+esc(q.ref):''}</b><small>${gbp(+it.price||0)}${+q.visits>1?' per visit':''} · shared ${fmtD(q.publishedAt)}${acc ? ` · accepted ${fmtD(acc)}${s.accepted_by_name?' by '+esc(s.accepted_by_name):''}` : q.validUntil ? ` · ${exp?'expired':'valid until'} ${fmtD(q.validUntil)}` : ''}</small></div><span class="pill ${st[1]==='done'?'accepted':st[1]==='bad'?'declined':'sent'}">${st[0]}</span><div class="qacts"><button class="btn sm" type="button" data-pft="quote">Open</button></div></div>`;
   }
+  const repState = j => { const r = j.report||{}, has = ['work','issues','recommend','condition'].some(k=>r[k]), ph = pwork.photos[j.id] || {n:0, shared:0};
+    return `Report: ${has ? (j.report_shared ? '<b>written, customer sees it</b>' : 'written, not shown to the customer') : 'not started'} · ${ph.n} photo${ph.n===1?'':'s'}${ph.n?` (${ph.shared} shown)`:''}`; };
   function workCard(s){
     const Q = pwork.quotes[s.id]||[], J = (pwork.jobs[s.id]||[]).filter(j=>j.status!=='ended'), pfl = pfQuoteLine(s);
     const qSt = x => x.status==='sent' && x.valid_until && x.valid_until < ukDay() ? (x.requote_at ? ['Update asked','sent'] : ['Expired','declined']) : [(QSTL[x.status]||[x.status])[0], x.status];
@@ -621,7 +628,7 @@ const PORTFOLIO = (()=>{
           : '<p class="hint" style="margin:8px 0 0">No quotes for this property yet.</p>'}
       </section>
       <section class="card pf-work"><div class="pf-maphead"><h3 style="margin:0">Jobs &amp; bookings</h3><button class="btn sm pri" type="button" id="pfNewJob">New job</button></div>
-        ${J.length ? `<div class="qlist" style="margin-top:8px">${J.map(j=>{ const n = pwork.next[j.id], l = pwork.last[j.id]; return `<div class="qitem"><div class="m"><b>JB-${j.job_no} · ${esc(SVCL[j.service]||j.service)}</b><small>${esc(howOften(j))}${j.title?' · '+esc(j.title):''}</small><small>${n ? `<b>Booked ${fmtD(n.date)}${n.start_time?' at '+String(n.start_time).slice(0,5):''}</b>` : j.status==='paused' ? 'Paused' : `Not booked${j.next_due?' · due '+fmtD(j.next_due):''}`}${l?` · last done ${fmtD(l)}`:''}</small></div><span class="pill ${j.status==='active'?'accepted':'draft'}">${j.status==='active'?'Active':'Paused'}</span><div class="v">${gbp(+j.price||0)}</div><div class="qacts"><button class="btn sm" type="button" data-pfjob="${j.id}">Open</button></div></div>`; }).join('')}</div>`
+        ${J.length ? `<div class="qlist" style="margin-top:8px">${J.map(j=>{ const n = pwork.next[j.id], l = pwork.last[j.id]; return `<div class="qitem"><div class="m"><b>JB-${j.job_no} · ${esc(SVCL[j.service]||j.service)}</b><small>${esc(howOften(j))}${j.title?' · '+esc(j.title):''}</small><small>${n ? `<b>Booked ${fmtD(n.date)}${n.start_time?' at '+String(n.start_time).slice(0,5):''}</b>` : j.status==='paused' ? 'Paused' : `Not booked${j.next_due?' · due '+fmtD(j.next_due):''}`}${l?` · last done ${fmtD(l)}`:''}</small></div><small>${repState(j)}</small></div><span class="pill ${j.status==='active'?'accepted':'draft'}">${j.status==='active'?'Active':'Paused'}</span><div class="v">${gbp(+j.price||0)}</div><div class="qacts"><button class="btn sm pri" type="button" data-pfrep="${j.id}">Report &amp; photos</button><button class="btn sm" type="button" data-pfjob="${j.id}">Open</button></div></div>`; }).join('')}</div>`
           : '<p class="hint" style="margin:8px 0 0">No jobs for this property yet. Make one here, or from an accepted quote.</p>'}
       </section>`;
   }
@@ -649,6 +656,7 @@ const PORTFOLIO = (()=>{
       toAcc('jobs');
     };
     document.querySelectorAll('[data-pfjob]').forEach(b=> b.onclick = ()=> toAcc('jobs'));
+    document.querySelectorAll('[data-pfrep]').forEach(b=> b.onclick = ()=>{ if(typeof JOBS!=='undefined') JOBS.report(b.dataset.pfrep, async ()=>{ await loadPJobs(); if(tab==='site') render(); }); });
     document.querySelectorAll('.pf-work [data-pft]').forEach(b=> b.onclick = ()=>{ tab = b.dataset.pft; render(); window.scrollTo(0,0); });
     // open customer requests for this property (shown above its quotes)
     if(!cur._reqs){ const r = await sb.from('portfolio_requests').select('id,site_id,kind,services,details,timing,status,created_at').eq('portfolio_id', cur.id).eq('status', 'open'); cur._reqs = r.data || []; if(cur._reqs.some(x=>x.site_id===s.id) && siteId===s.id && tab==='site') render(); }
@@ -657,12 +665,13 @@ const PORTFOLIO = (()=>{
   const SVC_LABEL = {gutters:'Gutter clearance', windows:'Window cleaning', roof:'Roof cleaning', pressure:'Pressure washing'};
   const svcLabel = () => SVC_LABEL[cur.service] || 'Gutter clearance';
   function historyCard(s){
-    const mine = visits.filter(v=>v.site_id===s.id);
-    return `<section class="card pf-ng"><h3 style="margin-top:0">Work history <small class="hint">${mine.length} visit${mine.length===1?'':'s'}</small></h3>
+    const mine = visits.filter(v=>v.site_id===s.id), filed = pwork.filed[s.id]||[];
+    return `<section class="card pf-ng"><h3 style="margin-top:0">Work history <small class="hint">${mine.length+filed.length} visit${mine.length+filed.length===1?'':'s'}</small></h3>
+      ${filed.length ? `<div class="qlist">${filed.map(f=>{ const ph = pwork.photos[f.id] || {n:0, shared:0}; return `<div class="qitem pf-hv"><div class="m"><b>${fmtD(f.done_on)} · ${esc(f.service||'')}</b><small>${esc((f.report||{}).work||'')}${(f.report||{}).issues?' · Defects: '+esc(f.report.issues):''}</small><small>${ph.n} photo${ph.n===1?'':'s'} (${ph.shared} shown) · filed by ${esc(f.created_by_name||'')}</small></div><span class="pill ${f.shared?'accepted':'draft'}">${f.shared?'Customer sees it':'Not shared'}</span><div class="qacts"><button class="btn sm" type="button" data-pfrep="${f.job_id}">Open job</button></div></div>`; }).join('')}</div>` : ''}
       ${mine.length ? `<div class="qlist">${mine.map(v=>`<div class="qitem pf-hv"><div class="m"><b>${v.done_on?fmtD(v.done_on):'No date'} · ${esc(v.services||'')}${v.status==='noaccess'?' · <span class="pf-b bad">Couldn\'t access</span>':''}</b>
         <small>${esc(v.status==='noaccess' ? (v.reason||'') : (v.work||''))}</small><small>${(v.photos||[]).length} photo${(v.photos||[]).length===1?'':'s'} (${(v.photos||[]).filter(p=>p.share).length} shown) · ${v.report?'report shown':'no report shown'} · added by ${esc(v.created_by_name||'')}</small></div>
         <div class="qacts"><label class="ck" title="Show this visit in the customer's work history"><input type="checkbox" data-vshare="${v.id}" ${v.shared?'checked':''}>Customer sees it</label>${ROLE==='admin'?`<button class="btn sm del" type="button" data-vdel="${v.id}">Delete</button>`:''}</div></div>`).join('')}</div>`
-        : '<p class="hint">Nothing yet. When a visit is finished, press <b>Start next visit</b> on the job above and it moves here.</p>'}
+        : filed.length ? '' : '<p class="hint">Nothing yet. When a job\'s work is finished, open its <b>Report &amp; photos</b> and press <b>File to work history</b>.</p>'}
       <details class="pf-addv"><summary>Add past or other work</summary>
         <div class="fields" style="margin-top:8px"><label class="f">Date<input type="date" id="pvDate"></label><label class="f">Service<input id="pvSvc" list="pvSvcs" value="${esc(svcLabel())}"><datalist id="pvSvcs">${['Gutter clearance','Gutter repairs','Window cleaning','Fascia & soffit cleaning','Roof cleaning','Pressure washing','Soft washing'].map(x=>`<option>${x}</option>`).join('')}</datalist></label>
           <label class="f wide">What was done (the customer sees this)<textarea id="pvWork" rows="2"></textarea></label></div>
@@ -1441,6 +1450,14 @@ const PORTFOLIO = (()=>{
       // an open "updated quote" request is answered by sharing again
       await sb.from('portfolio_requests').update({status:'quoted', closed_at:new Date().toISOString(), closed_by_name:ME.name, staff_note:`Updated quote shared – valid until ${fmtD(vu)}`})
         .eq('portfolio_id', cur.id).eq('status', 'open').is('site_id', null).contains('services', ['Updated quote']);
+      // the letter goes into the customer's communications (their portal → Communications)
+      if(cur.account_id){
+        const r = await sb.from('account_comms').insert({account_id:cur.account_id, kind:'quote', direction:'out', occurred_at:rec.publishedAt, created_by_name:ME.name,
+          subject:`Portfolio quote${rec.ref?' '+rec.ref:''} – ${cur.name}`,
+          body:`Shared in your customer portal: ${rec.items.length} propert${rec.items.length===1?'y':'ies'}, valid until ${fmtD(rec.validUntil)}.`,
+          meta:{portfolio_id:cur.id, html:rec.html, ref:rec.ref, published:rec.publishedAt}});
+        if(r.error) flash('Shared, but the letter wasn\'t added to their communications: ' + r.error.message);
+      }
       cur.customer_quote = rec; render(); loadRequests(); flash('The customer can now see the quote');
     };
     const un = $('pfQUn'); if(un) un.onclick = async ()=>{

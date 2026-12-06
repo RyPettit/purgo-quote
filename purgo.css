@@ -816,3 +816,12 @@ small.fu-next.ok{color:var(--good)!important;font-weight:600}
 small.fu-next.due{color:var(--bad)!important}
 .pf-ptbl{width:100%;border-collapse:collapse;font-size:.88rem}.pf-ptbl th,.pf-ptbl td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}.pf-ptbl th.r,.pf-ptbl td.r{text-align:right}.pf-ptbl input:not([type=checkbox]){padding:5px 8px;font-size:.85rem;min-width:0;width:100%}.pf-ptbl tr.pf-off td{opacity:.55}
 .pf-tbl table.pf-ptbl{min-width:720px}
+.jr-modal{position:fixed;inset:0;background:rgba(10,24,36,.55);z-index:70;display:flex;align-items:flex-start;justify-content:center;padding:24px 12px;overflow:auto}
+.jr-modal[hidden]{display:none}
+.jr-box{width:100%;max-width:920px;margin:0}
+body.jr-open{overflow:hidden}
+.jr-cap{width:100%;font-size:.8rem;padding:4px 6px;margin-top:4px}
+.jr-ph-acts{display:flex;gap:4px;margin-top:4px}.jr-ph-acts .btn{flex:1}.jr-ph-acts .del{flex:0 0 auto}
+.jr-doc{display:block;padding:18px 8px;text-align:center;background:var(--soft);border-radius:6px;font-weight:600;word-break:break-word}
+.pt-comm-body{margin:8px 0 0;font-size:.9rem;line-height:1.5;color:var(--ink)}
+.pt-jobrep{margin:0 0 8px}

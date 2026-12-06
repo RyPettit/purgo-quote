@@ -77,6 +77,12 @@ const PORTAL = (()=>{
         const {data:sd} = await sb.storage.from(BUCKET).createSignedUrls(paths.slice(i,i+100), 60*60*6);
         (sd||[]).forEach(r=>{ if(r.signedUrl) urls[r.path] = r.signedUrl; });
       }
+      // photos and documents from jobs (supabase/job-reports.sql)
+      const jp = P.sites.flatMap(s=>[...(s.jobs||[]).flatMap(j=>j.photos||[]), ...(s.reports||[]).flatMap(r=>r.photos||[])]).map(x=>x.path).filter(Boolean);
+      for(let i=0;i<jp.length;i+=100){
+        const {data:sd} = await sb.storage.from('visit-photos').createSignedUrls(jp.slice(i,i+100), 60*60*6);
+        (sd||[]).forEach(r=>{ if(r.signedUrl) urls[r.path] = r.signedUrl; });
+      }
       P.loadedAt = Date.now();
     }catch(e){ root().innerHTML = `<section class="card"><p class="note b">${isNetErr(e) ? 'No connection. Check your internet and try again.' : 'Could not open this: ' + esc(e.message||e)}</p></section>`; return; }
     if(!previewOf && !keepTab){ tab = 'overview'; siteId = null; }
@@ -89,7 +95,8 @@ const PORTAL = (()=>{
     if(Date.now() - P.loadedAt > 5*3600e3) return open(P.id);   // photo links last 6 hours
     const S = P.sites, n = k => S.filter(s=>js(s)===k).length;
     const done = n('done');
-    const tabs = [['overview','Overview'],['sites','Properties'],['history','Work history'],...(P.quote?[['quote','Quote']]:[]),...(A?[]:[['account','Account']])];
+    const anyQ = P.quote || P.sites.some(s=>(s.quotes||[]).length);
+    const tabs = [['overview','Overview'],['sites','Properties'],['history','Work history'],...(anyQ?[['quote','Quotes']]:[]),...(P.account_id?[['comms','Communications']]:[]),...(A?[]:[['account','Account']])];
     if(A && tab==='account') tab = 'overview';
     root().innerHTML = `
       ${previewOf ? `<div class="pt-preview pf-noprint"><b>Preview</b> – this is exactly what the customer sees. <button class="btn sm" type="button" id="ptBackStaff">← Back to the portfolio</button></div>` : previewAcc ? `<div class="pt-preview pf-noprint"><b>Preview</b> – this is exactly what the customer sees.</div>` : ''}
@@ -103,7 +110,8 @@ const PORTAL = (()=>{
     const box = $('ptBody');
     if(siteId) return renderSite(box);
     if(tab==='sites') return renderSites(box);
-    if(tab==='quote' && P.quote) return renderQuote(box);
+    if(tab==='quote') return renderQuote(box);
+    if(tab==='comms') return renderComms(box, P.account_id);
     if(tab==='history') return renderHistory(box);
     if(tab==='account') return renderAccount(box);
     renderOverview(box, done, n);
@@ -216,8 +224,10 @@ const PORTAL = (()=>{
 
   /* ---------- work history: past visits, plus the latest one if it's finished ---------- */
   const SVCN = {gutters:'Gutter clearance', windows:'Window cleaning', roof:'Roof cleaning', pressure:'Pressure washing'};
+  const jobPh = a => (a||[]).map(p=>Object.assign({}, p, {stage: p.kind==='before' ? 'before' : 'after'}));
   function historyOf(s){
     const h = (s.history||[]).slice();
+    (s.reports||[]).forEach(r=> h.push({done:r.done, status:'done', services:r.service, work:(r.report||{}).work, report:r.report, photos:jobPh(r.photos)}));
     if(['done','noaccess'].includes(js(s))) h.unshift({done:(s.job||{}).done, status:js(s), services:SVCN[P.service]||'Gutter clearance', work:s.report && s.report.work, report:s.report, reason:(s.job||{}).reason, photos:s.photos||[]});
     return h.sort((a,b)=>String(b.done||'').localeCompare(String(a.done||'')));
   }
@@ -225,7 +235,7 @@ const PORTAL = (()=>{
     const r = e.report || {}, ph = e.photos || [], bad = e.status==='noaccess';
     const gal = (t, a) => a.length ? `<h4 class="pf-h4">${t}</h4><div class="pt-gal">${a.map(p=>`<figure><img src="${esc(src(p))}" data-full="${esc(p.path)}" alt="${esc(p.caption||t)}" loading="lazy">${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`).join('')}</div>` : '';
     const body = bad ? `<p>${esc(e.reason||'We couldn\'t get access on this visit.')}</p>`
-      : `${e.work?`<div class="pt-rep"><span>Work carried out</span><p>${esc(e.work)}</p></div>`:''}${r.condition?`<div class="pt-rep"><span>Gutter condition found</span><p>${esc(COND[r.condition]||r.condition)}</p></div>`:''}${e.report?`<div class="pt-rep"><span>Defects / issues found</span><p>${r.issues?esc(r.issues):'None found.'}</p></div>`:''}${r.recommend?`<div class="pt-rep"><span>Recommendations</span><p>${esc(r.recommend)}</p></div>`:''}${gal('Before', ph.filter(p=>p.stage==='before'))}${gal('After', ph.filter(p=>(p.stage||'after')!=='before'))}`;
+      : `${e.work?`<div class="pt-rep"><span>Work carried out</span><p>${esc(e.work)}</p></div>`:''}${r.condition?`<div class="pt-rep"><span>Gutter condition found</span><p>${esc(COND[r.condition]||r.condition)}</p></div>`:''}${e.report?`<div class="pt-rep"><span>Defects / issues found</span><p>${r.issues?esc(r.issues):'None found.'}</p></div>`:''}${r.recommend?`<div class="pt-rep"><span>Recommendations</span><p>${esc(r.recommend)}</p></div>`:''}${gal('Before', ph.filter(p=>p.stage==='before' && p.kind!=='file'))}${gal('After', ph.filter(p=>(p.stage||'after')!=='before' && p.kind!=='file'))}${ph.some(p=>p.kind==='file') ? `<h4 class="pf-h4">Documents</h4>${ph.filter(p=>p.kind==='file').map(p=>`<a class="pt-line" href="${esc(src(p))}" target="_blank" rel="noopener"><b>📄 ${esc(p.name||'Document')}</b>${p.caption?`<small>${esc(p.caption)}</small>`:''}</a>`).join('')}` : ''}`;
     return `<details><summary><span><b>${e.done?fmtD(e.done):'Date not recorded'}</b>${s?`<small>${esc(rf(s))}. ${esc(s.name||s.address)}</small>`:''}<small>${esc(e.services||'')}${ph.length?` · ${ph.length} photo${ph.length===1?'':'s'}`:''}</small></span><span class="pt-st ${bad?'bad':'done'}">${bad?"Couldn't access":'Completed'}</span></summary>${body}</details>`;
   }
   let histSite = '';
@@ -293,7 +303,7 @@ const PORTAL = (()=>{
   function renderA(){
     if(!A) return onShow();
     const V = A.visits||[], up = V.filter(v=>v.status==='booked' && v.date>=today()).sort((a,b)=>a.date.localeCompare(b.date));
-    const tabs = [['overview','Overview'],['sites','Sites'],['visits','Visits'],['quotes','Quotes'],['invoices','Invoices'],['account','Account']];
+    const tabs = [['overview','Overview'],['sites','Sites'],['visits','Visits'],['quotes','Quotes'],['invoices','Invoices'],['comms','Communications'],['account','Account']];
     root().innerHTML = `
       ${previewAcc ? `<div class="pt-preview pf-noprint"><b>Preview</b> – this is exactly what the customer sees. <button class="btn sm" type="button" id="ptBackAcc">← Back to the account</button></div>` : ''}
       <div class="viewbar pf-noprint"><div>${!previewAcc && accList && accList.length>1 ? `<p class="hint" style="margin:0"><a href="#" id="ptAccAll">← All accounts</a></p>` : ''}<h2 class="vtitle">${esc(A.name)}</h2><p class="sub">Your account with Purgō</p></div>
@@ -307,6 +317,7 @@ const PORTAL = (()=>{
     if(aTab==='visits') return renderAVisits(box);
     if(aTab==='quotes') return renderAQuotes(box);
     if(aTab==='invoices') return renderAInvoices(box);
+    if(aTab==='comms') return renderComms(box, A.id);
     if(aTab==='account') return renderAccount(box);
     renderAOverview(box, up);
   }
@@ -516,7 +527,7 @@ const PORTAL = (()=>{
       <span class="pt-st ${acc?'done':qExpired()?'bad':'warn'}">${acc?'Accepted':qExpired()?'Expired':'Waiting for you'}</span><div class="qacts"><button class="btn sm ${acc?'':'pri'}" type="button" data-ptq>${acc?'View':qExpired()?'Request an update':'View and accept'}</button></div></div>` : '';
     const Qs = s.quotes||[], J = s.jobs||[];
     return `<section class="card"><h3 style="margin-top:0">Quotes</h3>${pfLine || Qs.length ? `<div class="qlist">${pfLine}${Qs.map(qLine).join('')}</div>` : '<p class="hint" style="margin:0">No quotes for this property yet. Ask for one below.</p>'}</section>
-      <section class="card"><h3 style="margin-top:0">Jobs &amp; visits</h3>${J.length ? `<div class="qlist">${J.map(j=>`<div class="qitem"><div class="m"><b>${esc(svcName(j))}</b><small>${esc(freq(j))}${j.status==='paused'?' · paused':''}</small><small>${j.next ? `<b>Next visit ${fmtD(j.next.date)}${j.next.time?' around '+esc(String(j.next.time).slice(0,5)):''}</b>` : j.status==='active' ? 'Next visit to be booked' : ''}${j.last?` · last done ${fmtD(j.last)}`:''}</small></div><span></span><b>${gbp(+j.price||0)}</b></div>`).join('')}</div>`
+      <section class="card"><h3 style="margin-top:0">Jobs &amp; visits</h3>${J.length ? `<div class="qlist">${J.map(j=>`<div class="qitem"><div class="m"><b>${esc(svcName(j))}</b><small>${esc(freq(j))}${j.status==='paused'?' · paused':''}</small><small>${j.next ? `<b>Next visit ${fmtD(j.next.date)}${j.next.time?' around '+esc(String(j.next.time).slice(0,5)):''}</b>` : j.status==='active' ? 'Next visit to be booked' : ''}${j.last?` · last done ${fmtD(j.last)}`:''}</small></div><span></span><b>${gbp(+j.price||0)}</b></div>${j.report || (j.photos||[]).length ? `<div class="pt-hist pt-jobrep">${visitHTML({done:j.last, status:'done', services:'Job report – ' + svcName(j), work:(j.report||{}).work, report:j.report, photos:jobPh(j.photos)})}</div>` : ''}`).join('')}</div>`
         : `<p class="hint" style="margin:0">${js(s)==='booked' ? `Booked for ${s.job && s.job.booked ? fmtD(s.job.booked) : 'a date to be confirmed'}.` : 'Nothing booked at this property at the moment.'}</p>`}</section>`;
   }
   function requestHTML(s){
@@ -634,10 +645,46 @@ const PORTAL = (()=>{
   }
   const seen = {};
   function renderQuote(box){
-    if(!previewOf && !seen[P.id]){ seen[P.id] = 1; sb.rpc('portal_event', {p_kind:'portfolio_quote_view', p_portfolio:P.id}).then(()=>{}, ()=>{}); }
-    box.innerHTML = acceptHTML() + `<section class="card pf-noprint"><div class="pf-tools"><span class="hint" style="flex:1;margin:0">Shared with you on ${fmtD(P.quote.publishedAt)}${qExpiry() ? (qExpired() ? ` · expired ${fmtD(qExpiry())}` : ` · valid until ${fmtD(qExpiry())}`) : ''}.</span><button class="btn pri" type="button" id="ptPrint">Print / save PDF</button></div></section>
-      <div class="pf-qdoc">${P.quote.html||''}</div>`;
-    bindAccept();
+    if(P.quote && !previewOf && !seen[P.id]){ seen[P.id] = 1; sb.rpc('portal_event', {p_kind:'portfolio_quote_view', p_portfolio:P.id}).then(()=>{}, ()=>{}); }
+    const Q = P.quote, all = items(), m = acceptedMap(), nAcc = all.filter(i=>m.has(i.id)).length;
+    const pfSt = !Q ? null : nAcc && nAcc===all.length ? ['All accepted','done'] : qExpired() ? [nAcc ? `${nAcc} accepted · expired` : 'Expired','bad'] : nAcc ? [`${nAcc} of ${all.length} accepted`,'warn'] : ['Waiting for you','warn'];
+    const sum = all.reduce((t,i)=>t+(+i.price||0),0);
+    const pfRow = Q ? `<div class="qitem"><div class="m"><b>Portfolio quote${Q.ref?' '+esc(Q.ref):''}</b><small>${all.length} propert${all.length===1?'y':'ies'} · ${gbp(sum)}${Q.visits>1?' per visit':''} before discount${+Q.vatRate?' and VAT':''}</small><small>Shared ${fmtD(Q.publishedAt)}${qExpiry() ? ` · ${qExpired()?'expired':'valid until'} ${fmtD(qExpiry())}` : ''}</small></div><span class="pt-st ${pfSt[1]}">${pfSt[0]}</span><div class="qacts">${P.account_id?`<button class="btn sm" type="button" data-ptletter>Read the letter</button>`:''}</div></div>` : '';
+    const siteQs = P.sites.flatMap(s=>(s.quotes||[]).map(x=>({x, s})));
+    box.innerHTML = `<section class="card"><h3 style="margin-top:0">Your quotes</h3>
+        ${pfRow || siteQs.length ? `<div class="qlist">${pfRow}${siteQs.map(({x, s})=>qLine(Object.assign({}, x, {address:`${rf(s)}. ${s.name||s.address}`}))).join('')}</div>` : '<p class="hint">No quotes yet.</p>'}
+        <p class="hint">Quotes for single properties open in a new tab, where you can accept them. The letters that came with each quote are in <a href="#" data-ptcomms>Communications</a>.</p></section>
+      ${Q ? acceptHTML() : ''}`;
+    if(Q) bindAccept();
+    box.querySelectorAll('[data-ptcomms]').forEach(a=> a.onclick = e=>{ e.preventDefault(); tab = 'comms'; render(); window.scrollTo(0,0); });
+    box.querySelectorAll('[data-ptletter]').forEach(b=> b.onclick = async ()=>{ tab = 'comms'; commsOpen = 'pf:' + P.id; render(); window.scrollTo(0,0); });
+  }
+
+  /* ---------- communications: everything we've emailed them, and quote letters (supabase/job-reports.sql) ---------- */
+  let commsOpen = null;
+  const CK = {email:'Email', quote:'Quote', invoice:'Invoice'};
+  async function renderComms(box, acc){
+    box.innerHTML = `<section class="card"><p class="hint">Loading…</p></section>`;
+    const {data, error} = await sb.rpc('customer_communications', {acc});
+    if(error){ box.innerHTML = `<section class="card"><p class="note b">${isNetErr(error) ? 'No connection. Check your internet and try again.' : 'Could not load: ' + esc(error.message)}</p></section>`; return; }
+    const L = data || [];
+    // "Read the letter" from the quotes: open the latest letter for this portfolio
+    if(commsOpen && commsOpen.startsWith('pf:')){ const x = L.find(c=>c.letter); commsOpen = x ? x.id : null; }
+    if(commsOpen){ const c = L.find(x=>x.id===commsOpen); if(c && c.letter) return openLetter(box, acc, c); commsOpen = null; }
+    box.innerHTML = `<section class="card"><h3 style="margin-top:0">Communications</h3>
+      <p class="hint">Everything we've emailed you, and the letters that came with your quotes, newest first.</p>
+      ${L.length ? `<div class="pt-hist pt-comms">${L.map(c=>`<details data-cid="${c.id}"><summary><span><b>${esc(c.subject||'(no subject)')}</b><small>${fmtD(c.at)}${c.to?' · to '+esc(c.to):''}</small></span><span class="pt-st ${c.kind==='quote'?'warn':'todo'}">${CK[c.kind]||'Email'}</span></summary>
+          <div class="pt-comm-body">${esc(c.body||'').replace(/\n/g,'<br>')}</div>${c.letter?`<div class="vb-actions" style="margin-top:8px"><button class="btn sm pri" type="button" data-letter="${c.id}">Read the letter</button></div>`:''}</details>`).join('')}</div>`
+        : '<p class="hint">Nothing yet.</p>'}</section>`;
+    box.querySelectorAll('[data-letter]').forEach(b=> b.onclick = ()=>{ commsOpen = b.dataset.letter; renderComms(box, acc); window.scrollTo(0,0); });
+  }
+  async function openLetter(box, acc, c){
+    box.innerHTML = `<section class="card"><p class="hint">Loading the letter…</p></section>`;
+    const {data, error} = await sb.rpc('customer_letter', {acc, p_id:c.id});
+    if(error){ box.innerHTML = `<section class="card"><p class="note b">Could not open it: ${esc(error.message)}</p></section>`; commsOpen = null; return; }
+    box.innerHTML = `<section class="card pf-noprint"><div class="pf-tools"><a href="#" id="ptLBack" style="flex:1">← All communications</a><span class="hint" style="margin:0">${esc(data.subject||'')} · ${fmtD(data.at)}</span><button class="btn pri" type="button" id="ptPrint">Print / save PDF</button></div></section>
+      <div class="pf-qdoc">${data.html||''}</div>`;
+    $('ptLBack').onclick = e=>{ e.preventDefault(); commsOpen = null; renderComms(box, acc); };
     $('ptPrint').onclick = ()=>{ document.body.classList.add('pf-printing'); setTimeout(()=>{ window.print(); setTimeout(()=>document.body.classList.remove('pf-printing'), 500); }, 50); };
   }
 
