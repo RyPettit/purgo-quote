@@ -112,7 +112,7 @@ const PORTAL = (()=>{
     const instructed = S.filter(s=>isInstructed(s, acc));
     const done = instructed.filter(s=>js(s)==='done');
     const toBook = instructed.filter(s=>!['booked','done','noaccess'].includes(js(s)));
-    const openReq = (P.requests||[]).filter(q=>q.status==='open');
+    const openReq = (P.requests||[]).filter(q=>q.status==='open' && q.site);
     return {toQuote, openReq, quoted, instructed, toBook, booked:S.filter(s=>js(s)==='booked'), done, noaccess:S.filter(s=>js(s)==='noaccess'),
       pct: instructed.length ? Math.round(done.length/instructed.length*100) : null};
   }
@@ -132,7 +132,8 @@ const PORTAL = (()=>{
           ${G.noaccess.length?`<button type="button" class="pt-cnt bad" data-f="noaccess"><b>${G.noaccess.length}</b><span>Couldn't access</span></button>`:''}
         </div>
         <p class="hint pt-hero-note">${G.pct===null ? 'Once you accept work, this shows how much of it we\'ve completed.' : `${G.done.length} of ${G.instructed.length} accepted job${G.instructed.length===1?'':'s'} completed${G.toBook.length?` · ${G.toBook.length} waiting to be booked`:''}. New work you accept is added here.`}</p></section>
-      ${toAccept().length ? `<section class="card pt-accept-cta"><div><h3 style="margin:0">Your quote is ready to accept</h3><p class="hint" style="margin:4px 0 0">${toAccept().length} propert${toAccept().length===1?'y':'ies'} waiting. Accept them all, or just the ones you want.</p></div><button class="btn pri" type="button" id="ptGoQuote">View and accept</button></section>` : ''}
+      ${toAccept().length && qExpired() ? `<section class="card pt-accept-cta pt-expired"><div><h3 style="margin:0">Your quote has expired</h3><p class="hint" style="margin:4px 0 0">${requote() ? `You asked for an updated quote on ${fmtD(requote().at)} – we'll be in touch.` : `It was valid until ${fmtD(qExpiry())}. Ask us for an updated quote for the ${toAccept().length} propert${toAccept().length===1?'y':'ies'} not yet accepted.`}</p></div>${requote() ? '' : '<button class="btn pri" type="button" id="ptGoQuote">Request an updated quote</button>'}</section>` : ''}
+      ${toAccept().length && !qExpired() ? `<section class="card pt-accept-cta"><div><h3 style="margin:0">Your quote is ready to accept</h3><p class="hint" style="margin:4px 0 0">${toAccept().length} propert${toAccept().length===1?'y':'ies'} waiting. Accept them all, or just the ones you want.</p></div><button class="btn pri" type="button" id="ptGoQuote">View and accept</button></section>` : ''}
       <div class="pt-grid">
         ${G.openReq.length ? `<section class="card"><h3 style="margin-top:0">Your quote requests</h3>${G.openReq.map(q=>{ const st = P.sites.find(x=>x.id===q.site); return `<a href="#" class="pt-line" data-site="${esc(q.site||'')}"><b>${st?esc(rf(st))+'. '+esc(st.name||st.address):'Property'}</b><small>${esc(q.services.join(', '))} · asked ${fmtD(q.at)}</small></a>`; }).join('')}<p class="hint">We'll add the prices to your quote.</p></section>` : ''}
         <section class="card"><h3 style="margin-top:0">Recently completed</h3>${recent.length ? recent.map(siteLine).join('') : '<p class="hint">Nothing completed yet.</p>'}</section>
@@ -538,9 +539,12 @@ const PORTAL = (()=>{
   function acceptHTML(){
     const all = items(); if(!all.length) return '';
     const m = acceptedMap(), open = toAccept(), done = all.filter(i=>m.has(i.id)), Q = P.quote;
+    if(open.length && qExpired()) return `<section class="card pf-noprint pt-acc pt-expired">${expiredHTML(open.length)}
+      ${done.length ? `<h4 class="pf-h4">Already accepted</h4><div class="pt-acc-done">${done.map(i=>`<div><span>${esc(i.ref)}. ${esc(i.name)}</span><small>Accepted ${fmtD(m.get(i.id).at)}</small></div>`).join('')}</div>` : ''}
+    </section>`;
     return `<section class="card pf-noprint pt-acc">
       <h3 style="margin-top:0">${open.length ? 'Accept this quote' : 'Quote accepted – thank you'}</h3>
-      ${open.length ? `<p class="hint">Tick the properties you'd like us to do, then press Accept. You can accept the rest later.${+Q.discPct>0 ? ` The ${+Q.discPct}% portfolio discount applies when ${+Q.discMin||1} or more properties are accepted.` : ''}${Q.visits>1 ? ` Prices are per visit (${esc(Q.freq||'')}).` : ''}</p>
+      ${open.length ? `<p class="hint">${qExpiry() ? `Valid until <b>${fmtD(qExpiry())}</b>. ` : ''}Tick the properties you'd like us to do, then press Accept. You can accept the rest later.${+Q.discPct>0 ? ` The ${+Q.discPct}% portfolio discount applies when ${+Q.discMin||1} or more properties are accepted.` : ''}${Q.visits>1 ? ` Prices are per visit (${esc(Q.freq||'')}).` : ''}</p>
         <label class="ck" style="margin:8px 0"><input type="checkbox" id="ptAccAll" checked><b>All ${open.length} propert${open.length===1?'y':'ies'}</b></label>
         <div class="sec-pick pt-acc-list">${open.map(i=>`<label class="ck sec-row"><input type="checkbox" data-acc="${esc(i.id)}" checked><span>${esc(i.ref)}. ${esc(i.name)}${i.address||i.postcode?`<small>${esc([i.address, i.postcode].filter(Boolean).join(', '))}</small>`:''}</span><b>${gbp(+i.price||0)}</b></label>`).join('')}</div>
         <div class="pt-acc-sum" id="ptAccSum"></div>
@@ -549,7 +553,33 @@ const PORTAL = (()=>{
       ${done.length ? `<h4 class="pf-h4">${open.length ? 'Already accepted' : `All ${done.length} properties accepted`}</h4><div class="pt-acc-done">${done.map(i=>`<div><span>${esc(i.ref)}. ${esc(i.name)}</span><small>Accepted ${fmtD(m.get(i.id).at)}</small></div>`).join('')}</div>` : ''}
     </section>`;
   }
+  // the shared quote's expiry (supabase/portfolio-quote-expiry.sql): after it, ask for an updated quote instead of accepting
+  const londonToday = () => new Date().toLocaleDateString('en-CA', {timeZone:'Europe/London'});
+  const qExpiry = () => { const Q = P.quote||{}; return Q.validUntil || (Q.publishedAt ? new Date(new Date(Q.publishedAt).getTime() + 30*864e5).toLocaleDateString('en-CA', {timeZone:'Europe/London'}) : ''); };
+  const qExpired = () => !!qExpiry() && qExpiry() < londonToday();
+  const requote = () => (P.requests||[]).find(q=>q.status==='open' && !q.site && (q.services||[]).includes('Updated quote'));
+  function expiredHTML(n){
+    const rq = requote();
+    return `<h3 style="margin-top:0">This quote has expired</h3>
+      <p>The prices we shared were valid until <b>${fmtD(qExpiry())}</b>, so the ${n} propert${n===1?'y':'ies'} you haven't accepted yet can't be accepted online any more.</p>
+      ${rq ? `<p class="note g" style="margin:10px 0 0">You asked for an updated quote on ${fmtD(rq.at)}. We'll review the prices and share a new quote here – we'll let you know when it's ready.</p>`
+        : `<p class="hint">Ask us for an updated quote and we'll refresh the prices. Nothing you've already accepted changes.</p>
+      <label class="f" style="margin-top:10px">Anything we should know? (optional)<input id="ptRqNote" maxlength="500" placeholder="e.g. which properties you're interested in, timescales"></label>
+      <div class="vb-actions" style="margin-top:12px">${previewOf ? '<span class="hint" style="margin:0">Preview: the customer asks for an updated quote here.</span>' : ''}<button class="btn pri" type="button" id="ptRqGo" ${previewOf?'disabled':''}>Request an updated quote</button></div>`}`;
+  }
+  function bindRequote(){
+    const go = $('ptRqGo'); if(!go) return;
+    go.onclick = async ()=>{
+      if(previewOf) return;
+      go.disabled = true;
+      const {data, error} = await sb.rpc('customer_request_requote', {pid:P.id, p_note:($('ptRqNote')||{}).value||''});
+      if(error){ go.disabled = false; flash(isNetErr(error) ? 'No connection. Nothing was sent – please try again.' : 'Not sent: ' + error.message); return; }
+      flash(data && data.already ? 'You\'ve already asked – we\'ll be in touch with an updated quote.' : 'Thank you – we\'ll be in touch with an updated quote.');
+      keepTab = true; open_(P.id);
+    };
+  }
   function bindAccept(){
+    bindRequote();
     const go = $('ptAccGo'); if(!go) return;
     const open = toAccept(), boxes = [...root().querySelectorAll('[data-acc]')];
     const picked = () => open.filter(i=>boxes.some(b=>b.checked && b.dataset.acc===i.id));
@@ -578,7 +608,7 @@ const PORTAL = (()=>{
   const seen = {};
   function renderQuote(box){
     if(!previewOf && !seen[P.id]){ seen[P.id] = 1; sb.rpc('portal_event', {p_kind:'portfolio_quote_view', p_portfolio:P.id}).then(()=>{}, ()=>{}); }
-    box.innerHTML = acceptHTML() + `<section class="card pf-noprint"><div class="pf-tools"><span class="hint" style="flex:1;margin:0">Shared with you on ${fmtD(P.quote.publishedAt)}.</span><button class="btn pri" type="button" id="ptPrint">Print / save PDF</button></div></section>
+    box.innerHTML = acceptHTML() + `<section class="card pf-noprint"><div class="pf-tools"><span class="hint" style="flex:1;margin:0">Shared with you on ${fmtD(P.quote.publishedAt)}${qExpiry() ? (qExpired() ? ` · expired ${fmtD(qExpiry())}` : ` · valid until ${fmtD(qExpiry())}`) : ''}.</span><button class="btn pri" type="button" id="ptPrint">Print / save PDF</button></div></section>
       <div class="pf-qdoc">${P.quote.html||''}</div>`;
     bindAccept();
     $('ptPrint').onclick = ()=>{ document.body.classList.add('pf-printing'); setTimeout(()=>{ window.print(); setTimeout(()=>document.body.classList.remove('pf-printing'), 500); }, 50); };

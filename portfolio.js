@@ -45,6 +45,9 @@ const PORTFOLIO = (()=>{
   const fmtD = v => { if(!v) return ''; const d = new Date(v); return isNaN(d) ? '' : d.toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric'}); };
   const gbp0 = n => '£' + Math.round(n).toLocaleString('en-GB');
   const S = () => Object.assign({}, DEF_SET, (cur && cur.settings) || {});
+  // the shared quote's expiry (supabase/portfolio-quote-expiry.sql): validUntil, else shared date + 30 days
+  const qExpiry = q => !q ? '' : q.validUntil || (q.publishedAt ? new Date(new Date(q.publishedAt).getTime() + 30*864e5).toLocaleDateString('en-CA', {timeZone:'Europe/London'}) : '');
+  const qExpired = q => { const e = qExpiry(q); return !!e && e < new Date().toLocaleDateString('en-CA', {timeZone:'Europe/London'}); };
 
   /* ---------- model ---------- */
   function siteData(s){
@@ -215,7 +218,7 @@ const PORTFOLIO = (()=>{
       <div style="margin-top:12px;display:flex;gap:8px"><button class="btn pri" type="button" id="pfCreate">Create</button><button class="btn" type="button" id="pfCancel">Cancel</button></div>
     </section>
     <section class="card"><div class="qlist">${list.length ? list.map(p=>`
-      <div class="qitem pf-li" data-id="${p.id}"><div class="m"><b>${esc(p.name)}</b><small>${esc(p.client||'')} · ${(p.portfolio_sites&&p.portfolio_sites[0]&&p.portfolio_sites[0].count)||0} properties · updated ${new Date(p.updated_at).toLocaleDateString('en-GB')}</small></div><span class="hint" style="margin:0;font-size:.8rem">${p.customer_quote ? 'Quote shared ' + fmtD(p.customer_quote.publishedAt) : 'Quote not shared'}</span><button class="btn sm" type="button">Open</button></div>`).join('') : '<p class="hint">No portfolios yet.</p>'}</div></section>`;
+      <div class="qitem pf-li" data-id="${p.id}"><div class="m"><b>${esc(p.name)}</b><small>${esc(p.client||'')} · ${(p.portfolio_sites&&p.portfolio_sites[0]&&p.portfolio_sites[0].count)||0} properties · updated ${new Date(p.updated_at).toLocaleDateString('en-GB')}</small></div><span class="hint" style="margin:0;font-size:.8rem">${p.customer_quote ? 'Quote shared ' + fmtD(p.customer_quote.publishedAt) + (qExpired(p.customer_quote) ? ' · expired' : '') : 'Quote not shared'}</span><button class="btn sm" type="button">Open</button></div>`).join('') : '<p class="hint">No portfolios yet.</p>'}</div></section>`;
     $('pfNew').onclick = ()=>{ $('pfNewBox').hidden = false; $('pfNewName').focus(); };
     $('pfCancel').onclick = ()=>{ $('pfNewBox').hidden = true; };
     $('pfCreate').onclick = async ()=>{
@@ -1194,10 +1197,10 @@ const PORTFOLIO = (()=>{
   const siteName = id => { if(!id) return 'Business details'; const x = sites[id]; return x ? `${refOf(x)}. ${x.name||x.address}` : 'Property'; };
   const atTime = v => { const d = new Date(v); return `${fmtD(v)} ${d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}`; };
   function reqRow(q){
-    return `<div class="pf-req ${q.status}"><div><b>${esc(siteName(q.site_id))}</b><small>${esc(q.services.join(', '))}${q.timing?' · '+esc(q.timing):''}</small>
+    return `<div class="pf-req ${q.status}"><div><b>${!q.site_id && (q.services||[]).includes('Updated quote') ? 'The whole quote' : esc(siteName(q.site_id))}</b><small>${esc(q.services.join(', '))}${q.timing?' · '+esc(q.timing):''}</small>
       ${q.details?`<small>“${esc(q.details)}”</small>`:''}<small>${esc(q.requested_by_name||'')} · ${atTime(q.created_at)} · <b>${RQS[q.status]||q.status}</b>${q.closed_by_name?' by '+esc(q.closed_by_name):''}</small>
       ${q.staff_note?`<small>Reply shown to the customer: ${esc(q.staff_note)}</small>`:''}</div>
-      <div class="acts">${q.status==='open' ? `<button class="btn sm" type="button" data-rqgo="${q.site_id}">Open property</button><button class="btn sm pri" type="button" data-rq="${q.id}" data-to="quoted">Mark quoted</button><button class="btn sm" type="button" data-rq="${q.id}" data-to="closed">Close</button>` : `<button class="btn sm" type="button" data-rq="${q.id}" data-to="open">Reopen</button>`}</div></div>`;
+      <div class="acts">${q.status==='open' ? `${q.site_id?`<button class="btn sm" type="button" data-rqgo="${q.site_id}">Open property</button>`:''}<button class="btn sm pri" type="button" data-rq="${q.id}" data-to="quoted">Mark quoted</button><button class="btn sm" type="button" data-rq="${q.id}" data-to="closed">Close</button>` : `<button class="btn sm" type="button" data-rq="${q.id}" data-to="open">Reopen</button>`}</div></div>`;
   }
   async function loadRequests(){
     const {data, error} = await sb.from('portfolio_requests').select('*').eq('portfolio_id', cur.id).order('created_at', {ascending:false}).limit(100);
@@ -1298,7 +1301,8 @@ const PORTFOLIO = (()=>{
         ${cur.account_id ? `<div class="pf-tools" style="margin-top:10px"><span style="flex:1"></span><button class="btn pri" type="button" id="pfToPortal">Manage logins on the account</button></div>` : '<p class="note w">Link this portfolio to an account first (account page → Portfolios → Add portfolio → link an existing portfolio).</p>'}
       </section>
       <section class="card"><h2>Quote shown to the customer</h2>
-        <p class="hint">${q ? `Shared on ${fmtD(q.publishedAt)}${q.publishedBy?' by '+esc(q.publishedBy):''}. The customer sees that version until you share it again – later price changes don't reach them on their own.` : 'Not shared. When you share it, the customer sees the quote as it stands now (without the survey images).'}</p>
+        ${q && qExpired(q) ? `<p class="note w">This quote expired on ${fmtD(qExpiry(q))}. The customer can't accept it online any more – they're asked to request an updated quote. Share the current quote again to give them new prices and a new expiry date. You can still record an acceptance they agreed with you.</p>` : ''}
+        <p class="hint">${q ? `Shared on ${fmtD(q.publishedAt)}${q.publishedBy?' by '+esc(q.publishedBy):''}${qExpiry(q)?`, valid until <b>${fmtD(qExpiry(q))}</b>`:''}. The customer sees that version until you share it again – later price changes don't reach them on their own.` : 'Not shared. When you share it, the customer sees the quote as it stands now (without the survey images).'}</p>
         <div class="pf-tools" style="margin-top:10px"><span style="flex:1"></span>${q?`<button class="btn" type="button" id="pfQUn">Stop sharing</button>`:''}<button class="btn pri" type="button" id="pfQPub">${q?'Share the current quote again':'Share the quote'}</button></div>
       </section>
       <section class="card"><h2>Accepted by the customer</h2>
@@ -1331,12 +1335,16 @@ const PORTFOLIO = (()=>{
     $('pfQPub').onclick = async ()=>{
       // the priced properties go with it, so the customer can accept all or some of them online at these prices
       const PT = portfolioTotals(), st = S();
-      const rec = {html:quoteHTML({noPhotos:true}), publishedAt:new Date().toISOString(), publishedBy:ME.name, ref:st.quoteRef||'',
+      const vu = new Date(Date.now() + num(st.validDays||30)*864e5).toLocaleDateString('en-CA', {timeZone:'Europe/London'});   // YYYY-MM-DD
+      const rec = {html:quoteHTML({noPhotos:true}), publishedAt:new Date().toISOString(), publishedBy:ME.name, ref:st.quoteRef||'', validUntil:vu,
         items:PT.priced.map(x=>({id:x.id, ref:refOf(x), name:x.name||x.address||'', address:x.name && x.name!==x.address ? x.address||'' : '', postcode:x.postcode||'', price:Math.round(calc(x).price*100)/100})),
         discPct:num(st.discPct), discMin:num(st.discMin), vatRate:st.vat ? R.vat : 0, freq:(FREQ[st.freq]||FREQ.once)[0], visits:PT.visits};
       const {error} = await sb.from('portfolios').update({customer_quote:rec}).eq('id', cur.id);
       if(error){ flash('Not shared: ' + error.message); return; }
-      cur.customer_quote = rec; render(); flash('The customer can now see the quote');
+      // an open "updated quote" request is answered by sharing again
+      await sb.from('portfolio_requests').update({status:'quoted', closed_at:new Date().toISOString(), closed_by_name:ME.name, staff_note:`Updated quote shared – valid until ${fmtD(vu)}`})
+        .eq('portfolio_id', cur.id).eq('status', 'open').is('site_id', null).contains('services', ['Updated quote']);
+      cur.customer_quote = rec; render(); loadRequests(); flash('The customer can now see the quote');
     };
     const un = $('pfQUn'); if(un) un.onclick = async ()=>{
       if(!confirmInline('pfQUn', 'Press Stop sharing again to hide the quote from the customer.')) return;
