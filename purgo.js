@@ -1039,6 +1039,7 @@ $('newJob').onclick = ()=>{
   rfRows=[newRf(1)]; renderRf();
   rfChems = null; customNotes = null; loc = null; makeRef(); renderPw(); renderRfChem(); render();
   if(typeof setQuoteAccount==='function') setQuoteAccount(null);
+  setQuoteSite(null);
   if(window.PURGO_MEASURE && typeof MEASURE!=='undefined') MEASURE.restore([]);
 };
 
@@ -1115,6 +1116,21 @@ document.addEventListener('click', e=>{
   const g = e.target.closest('[data-goacc]'); if(g && typeof ACCOUNTS!=='undefined'){ ACCOUNTS.open(g.dataset.goacc); return; }
   if(e.target.closest('[data-unacc]')){ setQuoteAccount(null); flash('When you save, the quote will join the account matching the customer details'); }
 });
+// the portfolio property the open quote is for (started from a property page); saved as quotes.portfolio_site_id
+let quoteSite = null;
+function setQuoteSite(id, label){
+  quoteSite = id || null;
+  const el = $('qSite'); if(!el) return;
+  el.hidden = !id;
+  if(id) el.innerHTML = `Portfolio property: <b>${esc(label||'linked')}</b> <button class="linkbtn" type="button" data-unsite title="Don't link this quote to the portfolio property">unlink</button>`;
+}
+document.addEventListener('click', e=>{ if(e.target.closest('[data-unsite]')){ setQuoteSite(null); flash('This quote won\'t be linked to the portfolio property'); } });
+async function showQuoteSite(id){
+  if(!id){ setQuoteSite(null); return; }
+  setQuoteSite(id);
+  try{ const {data} = await sb.from('portfolio_sites').select('id,ref,name,address,portfolios(name)').eq('id', id).maybeSingle();
+    if(data && quoteSite===id) setQuoteSite(id, `${data.ref}. ${data.name||data.address||''}${data.portfolios?' ('+data.portfolios.name+')':''}`); }catch(e){}
+}
 async function showQuoteAccount(id){
   if(!id){ setQuoteAccount(null); return; }
   setQuoteAccount(id);
@@ -1425,6 +1441,7 @@ function buildRecord(o, ref){
     lines:o.groups.filter(g=>g.lines.length).map(g=>({name:g.name, lines:g.lines.map(l=>({label:l.label, amt:round2(l.amt)}))})),
     options:quoteOptions(o), state:snapshot(), created_by_name:ME.name};
   if(quoteAccount) rec.account_id = quoteAccount;
+  rec.portfolio_site_id = quoteSite || null;
   const addr = {key:slug(normPc(pc)+'-'+line), line, postcode:pc, customer:rec.customer, phone:rec.phone, email:rec.email, notes:$('jobNotes').value.trim(), lat:loc?loc.lat:null, lng:loc?loc.lng:null, last_quoted:now};
   if(quoteAccount) addr.account_id = quoteAccount;
   const costs = ROLE==='admin' ? costRecord(o) : null;
@@ -1434,7 +1451,8 @@ function costRecord(o){ return {cost_total:round2(o.costTotal), profit:round2(o.
 async function pushQuote(rec, addr, costs){
   const {data, error} = await sb.from('quotes').upsert(rec, {onConflict:'ref'}).select('id,quote_no,account_id').single();
   if(error) throw error;
-  if(addr.line || addr.postcode) await sb.from('addresses').upsert(data.account_id ? Object.assign({}, addr, {account_id:addr.account_id||data.account_id}) : addr, {onConflict:'key'});
+  // portfolio properties live on the portfolio, so they're kept out of the account's site list
+  if((addr.line || addr.postcode) && !rec.portfolio_site_id) await sb.from('addresses').upsert(data.account_id ? Object.assign({}, addr, {account_id:addr.account_id||data.account_id}) : addr, {onConflict:'key'});
   if(costs){ const r = await sb.from('quote_costs').upsert(Object.assign({quote_id:data.id}, costs)); if(r.error) throw r.error; }
   return data;
 }
@@ -1570,13 +1588,13 @@ document.addEventListener('click', async e=>{
   const b = e.target.closest('[data-openq],[data-openq-local]'); if(!b) return;
   if(b.dataset.openqLocal){
     const it = outbox().find(x=>x.rec.ref===b.dataset.openqLocal); if(!it) return;
-    refStr = it.rec.ref; quoteNo = null; pricing = {status:'draft', snap:it.rec.state.pricedWith||null, current:false}; restore(it.rec.state); editing = null; syncEditing(); showQuoteAccount(it.rec.account_id||null); show('quote'); return;
+    refStr = it.rec.ref; quoteNo = null; pricing = {status:'draft', snap:it.rec.state.pricedWith||null, current:false}; restore(it.rec.state); editing = null; syncEditing(); showQuoteAccount(it.rec.account_id||null); showQuoteSite(it.rec.portfolio_site_id||null); show('quote'); return;
   }
   b.disabled = true;
-  const {data, error} = await sb.from('quotes').select('id,ref,quote_no,status,state,account_id,quote_costs(quote_id)').eq('id', b.dataset.openq).maybeSingle();
+  const {data, error} = await sb.from('quotes').select('id,ref,quote_no,status,state,account_id,portfolio_site_id,quote_costs(quote_id)').eq('id', b.dataset.openq).maybeSingle();
   b.disabled = false;
   if(error || !data){ flash('Could not open: ' + (error ? (isNetErr(error)?'no connection':error.message) : 'quote not found')); return; }
-  refStr = data.ref; quoteNo = data.quote_no; pricing = {status:data.status||'draft', snap:(data.state&&data.state.pricedWith)||null, current:false}; restore(data.state); editing = {id:data.id, ref:data.ref}; syncEditing(); showQuoteAccount(data.account_id);
+  refStr = data.ref; quoteNo = data.quote_no; pricing = {status:data.status||'draft', snap:(data.state&&data.state.pricedWith)||null, current:false}; restore(data.state); editing = {id:data.id, ref:data.ref}; syncEditing(); showQuoteAccount(data.account_id); showQuoteSite(data.portfolio_site_id);
   show('quote'); flash(`Opened ${fullRef()}`);
   // admin: refresh the profit with today's costs (a locked quote's price doesn't change)
   if(ROLE==='admin' && (isLocked() || !(data.quote_costs && (Array.isArray(data.quote_costs) ? data.quote_costs.length : true)))){

@@ -14,12 +14,19 @@ const PORTAL = (()=>{
   const BUCKET = 'portfolio-photos';
   const JOB = {booked:['Booked','booked'], done:['Completed','done'], noaccess:["Couldn't access",'bad']};
   // a property with no visit on: where it stands with the quote
-  const STAGE = {toquote:['Waiting for a quote','todo'], quoted:['Quoted – to accept','warn'], accepted:['Accepted – to be booked','todo']};
+  const STAGE = {toquote:['Waiting for a quote','todo'], quoted:['Quoted – to accept','warn'], accepted:['Accepted – to be booked','todo'], tobook:['Waiting to be booked','todo'], regular:['Regular work','done'], none:['No work booked','todo']};
+  const openReqs = s => (P.requests||[]).filter(q=>q.site===s.id && q.status==='open');
   function stageOf(s){
     if(JOB[js(s)]) return JOB[js(s)];
     if((P.accepted||[]).some(a=>a.id===s.id)) return STAGE.accepted;
     if(P.quote && Array.isArray(P.quote.items) && P.quote.items.some(i=>i.id===s.id)) return STAGE.quoted;
-    return STAGE.toquote;
+    const q = (s.quotes||[]);
+    if(q.some(x=>x.status==='sent' && !(x.valid && x.valid < new Date().toLocaleDateString('en-CA', {timeZone:'Europe/London'})))) return STAGE.quoted;
+    if(openReqs(s).some(r=>r.kind==='book')) return STAGE.tobook;
+    if(openReqs(s).length) return STAGE.toquote;
+    if((s.jobs||[]).length) return STAGE.regular;
+    if(q.some(x=>x.status==='accepted')) return STAGE.accepted;
+    return s.scope && !P.quote ? STAGE.toquote : STAGE.none;
   }
   const COND = {light:'Light – routine debris', moderate:'Moderate – full in places', heavy:'Heavy – blocked / overflowing', veg:'Vegetation growing'};
   let list = null, P = null, tab = 'overview', siteId = null, previewOf = null, filter = null, q = '', keepTab = false;
@@ -107,7 +114,7 @@ const PORTAL = (()=>{
   const isInstructed = (s, acc) => acc.has(s.id) || ['booked','done','noaccess'].includes(js(s));
   function stages(){
     const S = P.sites.filter(s=>!s.is_group), acc = acceptedMap(), waiting = toAccept(), onQuote = new Set(items().map(i=>i.id));
-    const toQuote = S.filter(s=>!onQuote.has(s.id) && !isInstructed(s, acc));   // asked for, not quoted yet
+    const toQuote = S.filter(s=>!onQuote.has(s.id) && !isInstructed(s, acc) && ((s.scope && !P.quote) || openReqs(s).some(r=>r.kind!=='book')));   // asked for, not quoted yet
     const quoted = waiting;                                                      // quoted, waiting for their decision
     const instructed = S.filter(s=>isInstructed(s, acc));
     const done = instructed.filter(s=>js(s)==='done');
@@ -135,7 +142,7 @@ const PORTAL = (()=>{
       ${toAccept().length && qExpired() ? `<section class="card pt-accept-cta pt-expired"><div><h3 style="margin:0">Your quote has expired</h3><p class="hint" style="margin:4px 0 0">${requote() ? `You asked for an updated quote on ${fmtD(requote().at)} – we'll be in touch.` : `It was valid until ${fmtD(qExpiry())}. Ask us for an updated quote for the ${toAccept().length} propert${toAccept().length===1?'y':'ies'} not yet accepted.`}</p></div>${requote() ? '' : '<button class="btn pri" type="button" id="ptGoQuote">Request an updated quote</button>'}</section>` : ''}
       ${toAccept().length && !qExpired() ? `<section class="card pt-accept-cta"><div><h3 style="margin:0">Your quote is ready to accept</h3><p class="hint" style="margin:4px 0 0">${toAccept().length} propert${toAccept().length===1?'y':'ies'} waiting. Accept them all, or just the ones you want.</p></div><button class="btn pri" type="button" id="ptGoQuote">View and accept</button></section>` : ''}
       <div class="pt-grid">
-        ${G.openReq.length ? `<section class="card"><h3 style="margin-top:0">Your quote requests</h3>${G.openReq.map(q=>{ const st = P.sites.find(x=>x.id===q.site); return `<a href="#" class="pt-line" data-site="${esc(q.site||'')}"><b>${st?esc(rf(st))+'. '+esc(st.name||st.address):'Property'}</b><small>${esc(q.services.join(', '))} · asked ${fmtD(q.at)}</small></a>`; }).join('')}<p class="hint">We'll add the prices to your quote.</p></section>` : ''}
+        ${G.openReq.length ? `<section class="card"><h3 style="margin-top:0">Your requests</h3>${G.openReq.map(q=>{ const st = P.sites.find(x=>x.id===q.site); return `<a href="#" class="pt-line" data-site="${esc(q.site||'')}"><b>${st?esc(rf(st))+'. '+esc(st.name||st.address):'Property'}</b><small>${q.kind==='book'?'Book':'Quote'}: ${esc(q.services.join(', '))} · asked ${fmtD(q.at)}</small></a>`; }).join('')}<p class="hint">We'll be in touch with a price or a date.</p></section>` : ''}
         <section class="card"><h3 style="margin-top:0">Recently completed</h3>${recent.length ? recent.map(siteLine).join('') : '<p class="hint">Nothing completed yet.</p>'}</section>
         <section class="card"><h3 style="margin-top:0">Coming up</h3>${next.length ? next.map(siteLine).join('') : '<p class="hint">No visits booked at the moment.</p>'}</section>
         ${n('noaccess') ? `<section class="card"><h3 style="margin-top:0">Couldn't access</h3>${S.filter(s=>js(s)==='noaccess').map(siteLine).join('')}<p class="hint">We'll be in touch to arrange access for these.</p></section>` : ''}
@@ -185,6 +192,7 @@ const PORTAL = (()=>{
         <div class="pt-status"><span class="pt-st big ${st[1]}">${st[0]}</span>
           ${js(s)==='done'&&j.done?`<span>Completed ${fmtD(j.done)}</span>`:''}${js(s)==='booked'?`<span>${j.booked?'Booked for '+fmtD(j.booked):'Date to be confirmed'}</span>`:''}${js(s)==='noaccess'&&j.reason?`<span>${esc(j.reason)}</span>`:''}</div>
       </section>
+      ${workHTML(s)}
       ${detailsHTML(s)}
       ${requestHTML(s)}
       ${(()=>{ const h = historyOf(s); return h.length ? `<section class="card"><h3 style="margin-top:0">Work history</h3><div class="pt-hist">${h.map(e=>visitHTML(e)).join('')}</div></section>` : ''; })()}
@@ -468,7 +476,8 @@ const PORTAL = (()=>{
   }
 
   /* ---------- the customer's property details (customer_update_site) ---------- */
-  let editing = null, asking = null;
+  let editing = null, asking = null, askKind = 'quote';
+  const BTIMING = ['As soon as possible','Within the next 2 weeks','Within the next month','I\'ll arrange a date with you'];
   const SERVICES = ['Window cleaning','Gutter clearing','Gutter repairs','Fascia & soffit cleaning','Roof cleaning & moss removal','Driveway / path / patio cleaning','Render & cladding soft wash','Something else'];
   const TIMING = ['As soon as possible','Within the next month','In the next 3 months','Just a price for now'];
   const RQ = {open:['Requested','booked'], quoted:['Quoted','done'], closed:['Closed','todo']};
@@ -501,30 +510,43 @@ const PORTAL = (()=>{
     };
   }
   /* ---------- asking for a quote for more work (customer_request_quote) ---------- */
+  function workHTML(s){
+    const it = items().find(i=>i.id===s.id), acc = acceptedMap().get(s.id), Q = P.quote;
+    const pfLine = it ? `<div class="qitem"><div class="m"><b>Portfolio quote${Q.ref?' '+esc(Q.ref):''}</b><small>${gbp(+it.price||0)}${Q.visits>1?' per visit':''}${acc ? ` · accepted ${fmtD(acc.at)}` : qExpiry() ? ` · ${qExpired()?'expired':'valid until'} ${fmtD(qExpiry())}` : ''}</small></div>
+      <span class="pt-st ${acc?'done':qExpired()?'bad':'warn'}">${acc?'Accepted':qExpired()?'Expired':'Waiting for you'}</span><div class="qacts"><button class="btn sm ${acc?'':'pri'}" type="button" data-ptq>${acc?'View':qExpired()?'Request an update':'View and accept'}</button></div></div>` : '';
+    const Qs = s.quotes||[], J = s.jobs||[];
+    return `<section class="card"><h3 style="margin-top:0">Quotes</h3>${pfLine || Qs.length ? `<div class="qlist">${pfLine}${Qs.map(qLine).join('')}</div>` : '<p class="hint" style="margin:0">No quotes for this property yet. Ask for one below.</p>'}</section>
+      <section class="card"><h3 style="margin-top:0">Jobs &amp; visits</h3>${J.length ? `<div class="qlist">${J.map(j=>`<div class="qitem"><div class="m"><b>${esc(svcName(j))}</b><small>${esc(freq(j))}${j.status==='paused'?' · paused':''}</small><small>${j.next ? `<b>Next visit ${fmtD(j.next.date)}${j.next.time?' around '+esc(String(j.next.time).slice(0,5)):''}</b>` : j.status==='active' ? 'Next visit to be booked' : ''}${j.last?` · last done ${fmtD(j.last)}`:''}</small></div><span></span><b>${gbp(+j.price||0)}</b></div>`).join('')}</div>`
+        : `<p class="hint" style="margin:0">${js(s)==='booked' ? `Booked for ${s.job && s.job.booked ? fmtD(s.job.booked) : 'a date to be confirmed'}.` : 'Nothing booked at this property at the moment.'}</p>`}</section>`;
+  }
   function requestHTML(s){
     const mine = (P.requests||[]).filter(q=>q.site===s.id);
-    const list = mine.length ? `<div class="pt-req-list">${mine.map(q=>`<div class="pt-req"><div><b>${esc(q.services.join(', '))}</b><small>Asked ${fmtD(q.at)}${q.timing?' · '+esc(q.timing):''}${q.details?' · '+esc(q.details):''}</small>${q.reply?`<small class="pt-req-reply">Purgō: ${esc(q.reply)}</small>`:''}</div><span class="pt-st ${(RQ[q.status]||RQ.open)[1]}">${(RQ[q.status]||RQ.open)[0]}</span></div>`).join('')}</div>` : '';
-    if(asking===s.id) return `<section class="card pf-noprint"><h3 style="margin-top:0">Request a quote</h3>
-      <p class="hint">Tick what you'd like us to quote for at ${esc(s.name||s.address)}. We'll price it and add it to your quote.</p>
+    const list = mine.length ? `<div class="pt-req-list">${mine.map(q=>`<div class="pt-req"><div><b>${q.kind==='book'?'Book: ':'Quote: '}${esc(q.services.join(', '))}</b><small>Asked ${fmtD(q.at)}${q.timing?' · '+esc(q.timing):''}${q.details?' · '+esc(q.details):''}</small>${q.reply?`<small class="pt-req-reply">Purgō: ${esc(q.reply)}</small>`:''}</div><span class="pt-st ${(RQ[q.status]||RQ.open)[1]}">${(RQ[q.status]||RQ.open)[0]}</span></div>`).join('')}</div>` : '';
+    const book = askKind==='book';
+    if(asking===s.id) return `<section class="card pf-noprint"><h3 style="margin-top:0">${book?'Book work':'Request a quote'}</h3>
+      <p class="hint">${book ? `Tick the work you'd like us to book in at ${esc(s.name||s.address)}. If it's already been priced we'll book it at that price; if not, we'll confirm the price before we come.` : `Tick what you'd like us to quote for at ${esc(s.name||s.address)}. We'll price it and send you a quote.`}</p>
       <div class="checks" style="margin:10px 0">${SERVICES.map((x,ix)=>`<label class="ck"><input type="checkbox" data-rs="${ix}">${esc(x)}</label>`).join('')}</div>
       <div class="fields"><label class="f wide">Details (optional)<textarea id="rqDet" rows="3" maxlength="2000" placeholder="e.g. front elevation only, moss on the north roof, the car park as well"></textarea></label>
-        <label class="f">When<select id="rqWhen">${TIMING.map(t=>`<option>${esc(t)}</option>`).join('')}</select></label></div>
+        <label class="f">When<select id="rqWhen">${(askKind==='book'?BTIMING:TIMING).map(t=>`<option>${esc(t)}</option>`).join('')}</select></label></div>
       <div class="vb-actions" style="margin-top:12px"><button class="btn" type="button" id="rqCancel">Cancel</button><button class="btn pri" type="button" id="rqSend" ${previewOf?'disabled':''}>Send request</button></div>
       ${previewOf?'<p class="hint">Preview: the customer sends requests here.</p>':''}${list}</section>`;
-    return `<section class="card"><div class="svc-head"><h3 style="margin:0">Other work at this property</h3><button class="btn sm pri pf-noprint" type="button" id="rqOpen">Request a quote</button></div>
-      ${list || '<p class="hint" style="margin:8px 0 0">Need windows, roof, gutters, driveways or anything else here? Ask for a quote and we\'ll price it.</p>'}</section>`;
+    return `<section class="card"><div class="svc-head"><h3 style="margin:0">Need something done here?</h3><span class="pf-noprint" style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" type="button" id="rqOpen">Request a quote</button><button class="btn sm pri" type="button" id="rqBook">Book work</button></span></div>
+      ${list || '<p class="hint" style="margin:8px 0 0">Windows, roof, gutters, driveways or anything else: ask for a quote, or ask us to book work in.</p>'}</section>`;
   }
   function bindRequest(s){
-    const o = $('rqOpen'); if(o) o.onclick = ()=>{ asking = s.id; editing = null; render(); };
+    const o = $('rqOpen'); if(o) o.onclick = ()=>{ asking = s.id; askKind = 'quote'; editing = null; render(); };
+    const bk = $('rqBook'); if(bk) bk.onclick = ()=>{ asking = s.id; askKind = 'book'; editing = null; render(); };
+    root().querySelectorAll('[data-ptq]').forEach(b=> b.onclick = ()=>{ tab = 'quote'; siteId = null; render(); window.scrollTo(0,0); });
     const c = $('rqCancel'); if(c) c.onclick = ()=>{ asking = null; render(); };
     const go = $('rqSend'); if(!go) return;
     go.onclick = async ()=>{
       const svc = [...root().querySelectorAll('[data-rs]:checked')].map(b=>SERVICES[+b.dataset.rs]);
       if(!svc.length){ flash('Tick at least one service'); return; }
       go.disabled = true;
-      const {error} = await sb.rpc('customer_request_quote', {p_site:s.id, p_services:svc, p_details:$('rqDet').value, p_timing:$('rqWhen').value});
+      const book = askKind==='book';
+      const {error} = await sb.rpc(book ? 'customer_request_booking' : 'customer_request_quote', {p_site:s.id, p_services:svc, p_details:$('rqDet').value, p_timing:$('rqWhen').value});
       if(error){ go.disabled = false; flash(isNetErr(error) ? 'No connection. Nothing was sent – please try again.' : 'Not sent: ' + error.message); return; }
-      asking = null; flash('Thank you – we\'ll be in touch with a price');
+      asking = null; flash(book ? 'Thank you – we\'ll be in touch to confirm a date' : 'Thank you – we\'ll be in touch with a price');
       keepTab = true; const id = s.id; await open(P.id); siteId = id; render();
     };
   }

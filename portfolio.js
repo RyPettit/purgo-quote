@@ -37,6 +37,8 @@ const PORTFOLIO = (()=>{
 
   let list = [], cur = null, sites = {}, tab = 'summary', siteId = null, loaded = false, visits = [];
   let pjobs = {}, mkOpen = false, mkAcc = null;   // the job made for each accepted property (supabase/portfolio-jobs.sql)
+  // each property's quotes and jobs (supabase/portfolio-property-record.sql): the property is a permanent record they're made from
+  let pwork = {quotes:{}, jobs:{}, next:{}, last:{}};
   let sortKey = 'ref', sortDir = 1, filterStatus = '', search = '', armed = 'site';
   const urls = {}; let urlsAt = 0;
   const pending = {}, chains = {};
@@ -152,6 +154,7 @@ const PORTFOLIO = (()=>{
     // the business details may have changed on the account or in the customer's login since the list loaded
     { const f = await sb.from('portfolios').select('client,contact,email,customer_details,account_id').eq('id', id).maybeSingle(); if(!f.error && f.data) Object.assign(p, f.data); }
     p._was = {client:p.client, contact:p.contact, email:p.email};
+    p._reqs = null;
     cur = p; sites = {}; (data||[]).forEach(s=>{ siteData(s); sites[s.id] = s; });
     { const v = await sb.from('portfolio_visits').select('*').eq('portfolio_id', id).order('done_on', {ascending:false}); visits = v.error ? [] : (v.data||[]); }
     await loadPJobs(); mkOpen = false; mkAcc = null;
@@ -197,7 +200,10 @@ const PORTFOLIO = (()=>{
   /* ---------- rendering: list ---------- */
   async function onShow(){
     if(!navigator.onLine){ root().innerHTML = `<div class="viewbar"><div><h2 class="vtitle">Portfolios</h2></div></div><section class="card"><p class="note w">Portfolios need a connection. They'll open when you're back online.</p></section>`; return; }
-    if(cur){ render(); return; }
+    if(cur){ render();
+      // back from the quote tool or an account: pick up quotes, jobs and requests made since
+      const was = cur.id; cur._reqs = null; loadPJobs().then(()=>{ if(cur && cur.id===was && !$('view-portfolio').hidden) render(); }).catch(()=>{});
+      return; }
     root().innerHTML = `<section class="card"><p class="hint">Loading portfolios…</p></section>`;
     try{ await loadList(); }catch(e){ root().innerHTML = `<section class="card"><p class="note b">Could not load portfolios: ${esc(e.message||e)}</p></section>`; return; }
     let last = null; try{ last = sessionStorage.getItem('pfCur'); }catch(e){}
@@ -251,7 +257,17 @@ const PORTFOLIO = (()=>{
   async function loadPJobs(){
     pjobs = {};
     if(!cur || !cur.account_id) return;
-    const {data} = await sb.from('jobs').select('id,job_no,status,price,portfolio_site_id').eq('account_id', cur.account_id).not('portfolio_site_id', 'is', null);
+    const {data} = await sb.from('jobs').select('id,job_no,status,price,portfolio_site_id,service,title,frequency_weeks,monthly,next_due').eq('account_id', cur.account_id).not('portfolio_site_id', 'is', null);
+    pwork = {quotes:{}, jobs:{}, next:{}, last:{}};
+    (data||[]).forEach(j=>{ (pwork.jobs[j.portfolio_site_id] = pwork.jobs[j.portfolio_site_id] || []).push(j); });
+    const ids = (data||[]).map(j=>j.id);
+    if(ids.length){
+      const v = await sb.from('visits').select('job_id,date,start_time,status').in('job_id', ids).in('status', ['booked','done']).order('date');
+      const t = new Date().toISOString().slice(0,10);
+      (v.data||[]).forEach(x=>{ if(x.status==='booked' && x.date>=t && !pwork.next[x.job_id]) pwork.next[x.job_id] = x; if(x.status==='done') pwork.last[x.job_id] = x.date; });
+    }
+    const q = await sb.from('quotes').select('id,ref,quote_no,status,total,accepted_total,created_at,sent_at,valid_until,requote_at,viewed_at,portfolio_site_id').eq('account_id', cur.account_id).not('portfolio_site_id', 'is', null).order('created_at', {ascending:false});
+    (q.data||[]).forEach(x=>{ (pwork.quotes[x.portfolio_site_id] = pwork.quotes[x.portfolio_site_id] || []).push(x); });
     (data||[]).forEach(j=>{ const o = pjobs[j.portfolio_site_id]; if(!o || (o.status==='ended' && j.status!=='ended') || j.job_no > o.job_no && j.status!=='ended') pjobs[j.portfolio_site_id] = j; });
   }
   const liveJob = sid => { const j = pjobs[sid]; return j && j.status!=='ended' ? j : null; };
@@ -447,20 +463,15 @@ const PORTFOLIO = (()=>{
           <div class="checks">${ACCESS.map(([k,l,key])=>{ const h = key==='tower' ? null : key ? num(R[key]) : 0; return `<label class="ck"><input type="checkbox" data-acc="${k}" ${d.access[k]?'checked':''}>${esc(l)}${key==='tower'?` <small>+${gbp(R.towerDay)}/day</small>`:h?` <small>+${h}h</small>`:''}</label>`; }).join('')}</div>
           <label class="f" style="margin-top:12px">Access notes (parking, bin stores, gates, resident notice…)<textarea data-k="accessNotes" rows="3">${esc(d.accessNotes)}</textarea></label>
         </section>
-        <section class="card"><h3 style="margin-top:0">Notes & price</h3>
-          <label class="f">Notes for customer (shown on quote)<textarea data-k="notes" rows="2">${esc(d.notes)}</textarea></label>
+        <section class="card"><h3 style="margin-top:0">Notes</h3>
+          <label class="f">Notes for customer (shown on quotes)<textarea data-k="notes" rows="2">${esc(d.notes)}</textarea></label>
           <label class="f" style="margin-top:10px">Internal notes (never shown to customer)<textarea data-k="internal" rows="2">${esc(d.internal)}</textarea></label>
-          <div class="fields" style="margin-top:10px">
-            <label class="f">Price adjustment £ (+/–)<input type="number" step="1" data-k="adjust" value="${esc(d.adjust)}"></label>
-            <label class="f">Reason<input data-k="adjustReason" value="${esc(d.adjustReason)}"></label>
-          </div>
-          <label class="ck" style="margin-top:10px"><input type="checkbox" data-k="include" ${d.include!==false?'checked':''}>Include this property in the customer quote</label>
           ${ROLE==='admin'?`<div style="margin-top:14px;text-align:right"><button class="btn sm" type="button" id="pfDelSite" style="color:var(--bad)">${parentOf(s)?'Delete subsection':'Delete property'}</button></div>`:''}
         </section>
       </div>
       <div class="col">
+        ${workCard(s)}
         ${jobCard(s)}
-        <section class="card pf-price" id="pfPrice">${priceBox(s, c)}</section>
         <section class="card"><div class="pf-maphead"><h3 style="margin:0">Live Google views</h3><span class="hint" style="margin:0">Drag to look around · <a href="${L.street}" target="_blank" rel="noopener">open in Google Maps ↗</a></span></div>
           <div class="pf-live"><div id="pfMap" class="pf-livebox"></div><div id="pfPano" class="pf-livebox"></div></div>
           <p class="hint" id="pfMapMsg">${s.lat&&s.lng?'':'No location pinned yet – the map will search by address.'}</p>
@@ -481,13 +492,14 @@ const PORTFOLIO = (()=>{
     <input type="file" id="pfFile" accept="image/*" multiple hidden>`;
     // groups: no gutters/price/job of their own – those live on the subsections
     const cols = box.querySelectorAll('.pf-grid > .col');
-    if(isGroup(s)){ box.querySelectorAll('.pf-ng, .pf-job, #pfPrice').forEach(e=>e.remove()); cols[1].insertAdjacentHTML('afterbegin', subCard(s)); }
+    if(isGroup(s)){ box.querySelectorAll('.pf-ng, .pf-job, .pf-work, #pfPrice').forEach(e=>e.remove()); cols[1].insertAdjacentHTML('afterbegin', subCard(s)); }
     else cols[0].insertAdjacentHTML('beforeend', subCard(s));
     const ci = s.customer_info || {}, ck = ['site_contact','site_phone','units','access','notes'].filter(k=>ci[k]);
     if(ck.length) cols[0].querySelector('.card').insertAdjacentHTML('afterend', `<section class="card"><h3 style="margin-top:0">From the customer</h3>
       <dl class="enq-dl pf-cinfo">${ck.map(k=>`<dt>${esc(FLD[k])}</dt><dd>${esc(ci[k])}</dd>`).join('')}</dl>${ci.updated_at?`<p class="hint" style="margin:6px 0 0">Updated ${fmtD(ci.updated_at)}${ci.updated_by?' by '+esc(ci.updated_by):''} in their login.</p>`:''}</section>`);
     bindSite(s);
     bindHistory(s);
+    bindWork(s);
     const oj = $('pfOpenJob'); if(oj) oj.onclick = ()=>{ try{ sessionStorage.setItem('acTab', JSON.stringify({id:cur.account_id, tab:'jobs'})); }catch(e){} if(typeof ACCOUNTS!=='undefined') ACCOUNTS.open(cur.account_id); };
     bindSubs(s);
     liveViews(s);
@@ -584,6 +596,62 @@ const PORTFOLIO = (()=>{
       ${!liveJob(s.id) && (j.status==='done' || j.status==='noaccess') ? `<div class="pf-next"><div><b>Visit finished?</b><small>Book the next visit with a date after this one and it's saved to the work history for you. Or press this to clear the job now.</small></div><button class="btn pri" type="button" id="pfNextVisit">Start next visit</button></div>` : ''}
     </section>
     ${historyCard(s)}`;
+  }
+  /* ---------- the property's quotes and jobs (supabase/portfolio-property-record.sql) ---------- */
+  const QSTL = {draft:['Draft','todo'], sent:['Sent','warn'], accepted:['Accepted','done'], declined:['Declined','bad']};
+  const SVCL = {windows:'Window cleaning', gutters:'Gutter clearance', roof:'Roof cleaning', pressure:'Pressure washing', other:'Other work'};
+  const ukDay = () => new Date().toLocaleDateString('en-CA', {timeZone:'Europe/London'});
+  const qNoL = x => x.quote_no ? (typeof noLabel==='function' ? noLabel(x.quote_no) : 'PQ-'+x.quote_no) : (x.ref||'Quote');
+  const howOften = j => j.monthly ? 'Monthly' : +j.frequency_weeks ? (+j.frequency_weeks===1 ? 'Every week' : `Every ${j.frequency_weeks} weeks`) : 'One-off';
+  function pfQuoteLine(s){
+    // this property's line on the portfolio-wide survey quote, if it's on the shared one
+    const q = cur.customer_quote, it = q && Array.isArray(q.items) ? q.items.find(i=>i.id===s.id) : null;
+    if(!it) return '';
+    const exp = q.validUntil && q.validUntil < ukDay(), acc = s.accepted_at;
+    const st = acc ? ['Accepted','done'] : exp ? ['Expired','bad'] : ['Waiting for the customer','warn'];
+    return `<div class="qitem"><div class="m"><b>Portfolio quote${q.ref?' '+esc(q.ref):''}</b><small>${gbp(+it.price||0)}${+q.visits>1?' per visit':''} · shared ${fmtD(q.publishedAt)}${acc ? ` · accepted ${fmtD(acc)}${s.accepted_by_name?' by '+esc(s.accepted_by_name):''}` : q.validUntil ? ` · ${exp?'expired':'valid until'} ${fmtD(q.validUntil)}` : ''}</small></div><span class="pill ${st[1]==='done'?'accepted':st[1]==='bad'?'declined':'sent'}">${st[0]}</span><div class="qacts"><button class="btn sm" type="button" data-pft="quote">Open</button></div></div>`;
+  }
+  function workCard(s){
+    const Q = pwork.quotes[s.id]||[], J = (pwork.jobs[s.id]||[]).filter(j=>j.status!=='ended'), pfl = pfQuoteLine(s);
+    const qSt = x => x.status==='sent' && x.valid_until && x.valid_until < ukDay() ? (x.requote_at ? ['Update asked','sent'] : ['Expired','declined']) : [(QSTL[x.status]||[x.status])[0], x.status];
+    const reqs = (cur._reqs||[]).filter(r=>r.site_id===s.id && r.status==='open');
+    return `<section class="card pf-work"><div class="pf-maphead"><h3 style="margin:0">Quotes</h3><button class="btn sm pri" type="button" id="pfNewQuote">New quote</button></div>
+        ${reqs.length ? reqs.map(r=>`<p class="note w" style="margin:10px 0 0"><b>${r.kind==='book'?'Customer asked for work to be booked':'Customer asked for a quote'}:</b> ${esc((r.services||[]).join(', '))}${r.timing?' · '+esc(r.timing):''} · ${fmtD(r.created_at)}${r.details?`<br><small>“${esc(r.details)}”</small>`:''}</p>`).join('') : ''}
+        ${pfl || Q.length ? `<div class="qlist" style="margin-top:8px">${pfl}${Q.map(x=>`<div class="qitem"><div class="m"><b>${esc(qNoL(x))}</b><small>${gbp(+(x.status==='accepted' && x.accepted_total!=null ? x.accepted_total : x.total)||0)} · ${x.sent_at?'sent '+fmtD(x.sent_at):'made '+fmtD(x.created_at)}${x.status==='sent' && x.valid_until ? ` · ${x.valid_until<ukDay()?'expired':'valid until'} ${fmtD(x.valid_until)}` : ''}</small></div><span class="pill ${qSt(x)[1]}">${qSt(x)[0]}</span><div class="qacts"><button class="btn sm" type="button" data-openq="${x.id}">Open</button></div></div>`).join('')}</div>`
+          : '<p class="hint" style="margin:8px 0 0">No quotes for this property yet.</p>'}
+      </section>
+      <section class="card pf-work"><div class="pf-maphead"><h3 style="margin:0">Jobs &amp; bookings</h3><button class="btn sm pri" type="button" id="pfNewJob">New job</button></div>
+        ${J.length ? `<div class="qlist" style="margin-top:8px">${J.map(j=>{ const n = pwork.next[j.id], l = pwork.last[j.id]; return `<div class="qitem"><div class="m"><b>JB-${j.job_no} · ${esc(SVCL[j.service]||j.service)}</b><small>${esc(howOften(j))}${j.title?' · '+esc(j.title):''}</small><small>${n ? `<b>Booked ${fmtD(n.date)}${n.start_time?' at '+String(n.start_time).slice(0,5):''}</b>` : j.status==='paused' ? 'Paused' : `Not booked${j.next_due?' · due '+fmtD(j.next_due):''}`}${l?` · last done ${fmtD(l)}`:''}</small></div><span class="pill ${j.status==='active'?'accepted':'draft'}">${j.status==='active'?'Active':'Paused'}</span><div class="v">${gbp(+j.price||0)}</div><div class="qacts"><button class="btn sm" type="button" data-pfjob="${j.id}">Open</button></div></div>`; }).join('')}</div>`
+          : '<p class="hint" style="margin:8px 0 0">No jobs for this property yet. Make one here, or from an accepted quote.</p>'}
+      </section>`;
+  }
+  async function bindWork(s){
+    const toAcc = (t)=>{ try{ sessionStorage.setItem('acTab', JSON.stringify({id:cur.account_id, tab:t})); }catch(e){} if(typeof ACCOUNTS!=='undefined') ACCOUNTS.open(cur.account_id); };
+    const needAcc = ()=>{ if(cur.account_id) return true; flash('Link this portfolio to a customer account first (account page → Portfolios)'); return false; };
+    const nq = $('pfNewQuote'); if(nq) nq.onclick = async ()=>{
+      if(!needAcc()) return;
+      const {data:a, error} = await sb.from('accounts').select('id,name,kind,phone,email,account_no').eq('id', cur.account_id).maybeSingle();
+      if(error || !a){ flash('Could not load the account'); return; }
+      $('newJob').click();
+      const set = (id, v)=>{ const el = $(id); if(el && v!=null) el.value = v; };
+      set('cust', a.name); set('phone', a.phone||''); set('email', a.email||''); set('addr', s.address||s.name||''); set('pc', s.postcode||'');
+      const notes = [s.data.notes, s.data.accessNotes].filter(Boolean).join(' · '); if(notes) set('jobNotes', notes);
+      const seg = document.querySelector(`#ctype button[data-v="${a.kind==='res'?'res':'com'}"]`); if(seg && !seg.classList.contains('on')) seg.click();
+      if(typeof setQuoteAccount==='function') setQuoteAccount(a.id, a.name, a.account_no);
+      if(typeof setQuoteSite==='function') setQuoteSite(s.id, `${refOf(s)}. ${s.name||s.address} (${cur.name})`);
+      ['pc','addr','cust'].forEach(id=> $(id) && $(id).dispatchEvent(new Event('input', {bubbles:true})));
+      document.querySelectorAll('.sugg').forEach(x=>x.hidden = true);
+      show('quote'); flash(`New quote for ${s.name||s.address}`);
+    };
+    const nj = $('pfNewJob'); if(nj) nj.onclick = ()=>{
+      if(!needAcc() || typeof JOBS==='undefined') return;
+      JOBS.startForProperty(cur.account_id, {line:s.address||s.name||'', postcode:s.postcode||'', title:'', notes:s.data.accessNotes||'', portfolio_site_id:s.id, service:'gutters'});
+      toAcc('jobs');
+    };
+    document.querySelectorAll('[data-pfjob]').forEach(b=> b.onclick = ()=> toAcc('jobs'));
+    document.querySelectorAll('.pf-work [data-pft]').forEach(b=> b.onclick = ()=>{ tab = b.dataset.pft; render(); window.scrollTo(0,0); });
+    // open customer requests for this property (shown above its quotes)
+    if(!cur._reqs){ const r = await sb.from('portfolio_requests').select('id,site_id,kind,services,details,timing,status,created_at').eq('portfolio_id', cur.id).eq('status', 'open'); cur._reqs = r.data || []; if(cur._reqs.some(x=>x.site_id===s.id) && siteId===s.id && tab==='site') render(); }
   }
   /* ---------- work history (supabase/portfolio-history.sql) ---------- */
   const SVC_LABEL = {gutters:'Gutter clearance', windows:'Window cleaning', roof:'Roof cleaning', pressure:'Pressure washing'};
@@ -1152,8 +1220,10 @@ const PORTFOLIO = (()=>{
       <label class="f" style="margin-top:12px">Intro paragraph (blank = standard wording)<textarea data-s="intro" rows="2">${esc(st.intro)}</textarea></label>
       <div class="pf-tools" style="margin-top:12px"><span class="hint" style="flex:1;margin:0">Print → Save as PDF to send it. Only properties with gutter lengths and “include” ticked appear.</span><button class="btn" type="button" id="pfCopy">Copy schedule</button><button class="btn pri" type="button" id="pfPrint">Print / save PDF</button></div>
     </section>
+    ${pricesCard()}
     <div class="pf-qdoc" id="pfQdoc">${quoteHTML()}</div>`;
     bindSettingInputs(box, ()=>{ $('pfQdoc').innerHTML = quoteHTML(); });
+    bindPrices(box);
     $('pfPrint').onclick = ()=>{ document.body.classList.add('pf-printing'); setTimeout(()=>{ window.print(); setTimeout(()=>document.body.classList.remove('pf-printing'), 500); }, 50); };
     $('pfCopy').onclick = async ()=>{
       const P = portfolioTotals();
@@ -1161,6 +1231,31 @@ const PORTFOLIO = (()=>{
       if(P.disc) lines.push(`Discount ${S().discPct}%\t\t\t\t\t\t\t-${gbp(P.disc)}`); if(P.rams) lines.push(`RAMS\t\t\t\t\t\t\t${gbp(P.rams)}`); if(S().vat) lines.push(`VAT\t\t\t\t\t\t\t${gbp(P.vat)}`); lines.push(`Total\t\t\t\t\t\t\t${gbp(P.gross)}`);
       try{ await navigator.clipboard.writeText(lines.join('\n')); flash('Schedule copied'); }catch(e){ flash('Copy was blocked by the browser'); }
     };
+  }
+  // prices belong to the quote, not the property: the survey works out each property's price, adjusted and included here
+  function pricesCard(){
+    const rows = sorted().filter(x=>!isGroup(x));
+    const row = x => { const d = x.data, c = calc(x), base = c.m>0 ? Math.round((c.price - num(d.adjust))*100)/100 : 0, sub = !!parentOf(x);
+      const tip = c.lines.map(([l,a])=>`${l}: ${gbp(a)}`).join('\n');
+      return `<tr data-prow="${x.id}" class="${incl(x)?'':'pf-off'}"><td>${esc(refOf(x))}</td><td>${sub?'<span class="hint">↳</span> ':''}<a href="#" data-pgo="${x.id}"><b>${esc(x.name||x.address)}</b></a>${c.needsVisit?' <small class="fu-next">site visit</small>':''}${d.status==='noquote'?' <small class="hint">excluded in survey</small>':''}</td>
+        <td class="r">${c.m?c.m.toFixed(0):'–'}</td><td class="r" title="${esc(tip)}">${c.m>0?gbp(base):'<small class="hint">no lengths</small>'}</td>
+        <td><input type="number" step="1" data-padj="${x.id}" value="${esc(d.adjust||'')}" placeholder="0" style="width:80px"></td>
+        <td><input data-preason="${x.id}" value="${esc(d.adjustReason||'')}" placeholder="Reason"></td>
+        <td style="text-align:center"><input type="checkbox" data-pinc="${x.id}" ${d.include!==false?'checked':''} title="Include in the customer quote"></td>
+        <td class="r"><b data-pprice="${x.id}">${c.price&&incl(x)?gbp(c.price):'–'}</b></td></tr>`; };
+    return `<section class="card pf-noprint"><h3 style="margin-top:0">Property prices</h3>
+      <p class="hint">Each property's price comes from its survey (gutter lengths, storeys, access) and the price list. Adjust it or leave a property out of this quote here – the property itself stays in the portfolio either way. Hover a price to see how it's worked out.</p>
+      <div class="pf-tbl"><table class="pf-ptbl"><thead><tr><th>#</th><th>Property</th><th class="r">Gutter m</th><th class="r">Survey price</th><th>Adjust £</th><th>Reason</th><th>In quote</th><th class="r">Quote price</th></tr></thead>
+      <tbody>${rows.map(row).join('')}</tbody></table></div></section>`;
+  }
+  function bindPrices(box){
+    const upd = x => { const c = calc(x), el = box.querySelector(`[data-pprice="${x.id}"]`), tr = box.querySelector(`[data-prow="${x.id}"]`);
+      if(el) el.textContent = c.price&&incl(x) ? gbp(c.price) : '–'; if(tr) tr.classList.toggle('pf-off', !incl(x));
+      saveSite(x, 800); clearTimeout(bindPrices.t); bindPrices.t = setTimeout(()=>{ const q = $('pfQdoc'); if(q) q.innerHTML = quoteHTML(); }, 400); };
+    box.querySelectorAll('[data-padj]').forEach(i=> i.oninput = ()=>{ const x = sites[i.dataset.padj]; x.data.adjust = i.value==='' ? '' : num(i.value); upd(x); });
+    box.querySelectorAll('[data-preason]').forEach(i=> i.oninput = ()=>{ const x = sites[i.dataset.preason]; x.data.adjustReason = i.value; upd(x); });
+    box.querySelectorAll('[data-pinc]').forEach(i=> i.onchange = ()=>{ const x = sites[i.dataset.pinc]; x.data.include = i.checked; upd(x); });
+    box.querySelectorAll('[data-pgo]').forEach(a=> a.onclick = e=>{ e.preventDefault(); siteId = a.dataset.pgo; tab = 'site'; render(); window.scrollTo(0,0); });
   }
   function bindSettingInputs(box, after){
     box.querySelectorAll('[data-s]').forEach(e=>{
@@ -1194,13 +1289,14 @@ const PORTFOLIO = (()=>{
   }
   /* ---------- what the customer asked for / changed (supabase/portfolio-customer-edits.sql) ---------- */
   const RQS = {open:'Waiting for a price', quoted:'Quoted', closed:'Closed'};
+  const rqSt = q => q.kind==='book' ? ({open:'Waiting to be booked', quoted:'Booked', closed:'Closed'}[q.status]||q.status) : (RQS[q.status]||q.status);
   const siteName = id => { if(!id) return 'Business details'; const x = sites[id]; return x ? `${refOf(x)}. ${x.name||x.address}` : 'Property'; };
   const atTime = v => { const d = new Date(v); return `${fmtD(v)} ${d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}`; };
   function reqRow(q){
-    return `<div class="pf-req ${q.status}"><div><b>${!q.site_id && (q.services||[]).includes('Updated quote') ? 'The whole quote' : esc(siteName(q.site_id))}</b><small>${esc(q.services.join(', '))}${q.timing?' · '+esc(q.timing):''}</small>
-      ${q.details?`<small>“${esc(q.details)}”</small>`:''}<small>${esc(q.requested_by_name||'')} · ${atTime(q.created_at)} · <b>${RQS[q.status]||q.status}</b>${q.closed_by_name?' by '+esc(q.closed_by_name):''}</small>
+    return `<div class="pf-req ${q.status}"><div><b>${!q.site_id && (q.services||[]).includes('Updated quote') ? 'The whole quote' : esc(siteName(q.site_id))}</b><small>${q.kind==='book'?'<b>Book work:</b> ':'Quote: '}${esc(q.services.join(', '))}${q.timing?' · '+esc(q.timing):''}</small>
+      ${q.details?`<small>“${esc(q.details)}”</small>`:''}<small>${esc(q.requested_by_name||'')} · ${atTime(q.created_at)} · <b>${rqSt(q)}</b>${q.closed_by_name?' by '+esc(q.closed_by_name):''}</small>
       ${q.staff_note?`<small>Reply shown to the customer: ${esc(q.staff_note)}</small>`:''}</div>
-      <div class="acts">${q.status==='open' ? `${q.site_id?`<button class="btn sm" type="button" data-rqgo="${q.site_id}">Open property</button>`:''}<button class="btn sm pri" type="button" data-rq="${q.id}" data-to="quoted">Mark quoted</button><button class="btn sm" type="button" data-rq="${q.id}" data-to="closed">Close</button>` : `<button class="btn sm" type="button" data-rq="${q.id}" data-to="open">Reopen</button>`}</div></div>`;
+      <div class="acts">${q.status==='open' ? `${q.site_id?`<button class="btn sm" type="button" data-rqgo="${q.site_id}">Open property</button>`:''}<button class="btn sm pri" type="button" data-rq="${q.id}" data-to="quoted">${q.kind==='book'?'Mark booked':'Mark quoted'}</button><button class="btn sm" type="button" data-rq="${q.id}" data-to="closed">Close</button>` : `<button class="btn sm" type="button" data-rq="${q.id}" data-to="open">Reopen</button>`}</div></div>`;
   }
   async function loadRequests(){
     const {data, error} = await sb.from('portfolio_requests').select('*').eq('portfolio_id', cur.id).order('created_at', {ascending:false}).limit(100);
@@ -1216,6 +1312,7 @@ const PORTFOLIO = (()=>{
       if(note!==null) upd.staff_note = note.trim() || null;
       const {error} = await sb.from('portfolio_requests').update(upd).eq('id', b.dataset.rq);
       if(error){ flash('Not saved: ' + error.message); return; }
+      cur._reqs = null;
       flash(to==='quoted' ? 'Marked as quoted' : to==='closed' ? 'Request closed' : 'Request reopened'); loadRequests();
     });
   }
