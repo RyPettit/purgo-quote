@@ -274,9 +274,9 @@ const PORTFOLIO = (()=>{
         <label class="f">Service<select id="mkSvc">${Object.entries(SVC_LABEL).concat([['other','Other work']]).map(([k,l])=>`<option value="${k}" ${k===(cur.service||'gutters')?'selected':''}>${esc(l)}</option>`).join('')}</select></label>
         <label class="f">How often<select id="mkFreq"><option value="">One-off</option>${[['13','Every 13 weeks (quarterly)'],['26','Every 26 weeks (twice a year)'],['52','Every 52 weeks (yearly)']].map(([v,l])=>`<option value="${v}" ${v===wk?'selected':''}>${l}</option>`).join('')}</select></label>
       </div>
-      <div class="pf-tbl"><table><thead><tr><th><input type="checkbox" id="mkAll" checked></th><th class="r">#</th><th>Property</th><th>Accepted</th><th class="r">Time on site</th><th class="r">Job price</th></tr></thead>
+      <div class="pf-tbl"><table><thead><tr><th><input type="checkbox" id="mkAll" checked></th><th class="r">#</th><th>Property</th><th class="r">Job price</th><th>Accepted</th><th class="r">Time on site</th></tr></thead>
         <tbody>${todo.map(x=>{ const c = calc(x); return `<tr><td><input type="checkbox" data-mk="${x.id}" checked></td><td class="r">${esc(refOf(x))}</td><td><b>${esc(x.name||x.address)}</b><small>${esc([x.address!==x.name?x.address:'', x.postcode].filter(Boolean).join(', '))}</small></td>
-          <td><small>${fmtD(x.accepted_at)}${x.accepted_by_name?' · '+esc(x.accepted_by_name):''}</small></td><td class="r">${c.hrs?c.hrs.toFixed(1)+' h':'–'}</td><td class="r"><b>${gbp(priceOf(x))}</b>${ratioOf(x.id)<1?`<small>${gbp(+itemOf(x.id).price||0)} less ${Math.round((1-ratioOf(x.id))*100)}%</small>`:''}</td></tr>`; }).join('')}</tbody></table></div>
+          <td class="r"><b>${gbp(priceOf(x))}</b>${ratioOf(x.id)<1?`<small>${gbp(+itemOf(x.id).price||0)} less ${Math.round((1-ratioOf(x.id))*100)}%</small>`:''}</td><td><small>${fmtD(x.accepted_at)}${x.accepted_by_name?' · '+esc(x.accepted_by_name):''}</small></td><td class="r">${c.hrs?c.hrs.toFixed(1)+' h':'–'}</td></tr>`; }).join('')}</tbody></table></div>
       <div class="pf-tools" style="margin-top:10px"><span class="hint" style="flex:1;margin:0" id="mkSum"></span><button class="btn" type="button" id="mkCancel">Cancel</button><button class="btn pri" type="button" id="mkGo">Make jobs</button></div>`}
     </section>`;
   }
@@ -304,6 +304,8 @@ const PORTFOLIO = (()=>{
       const {data, error} = await sb.rpc('portfolio_make_jobs', {pid:cur.id, p_sites:payload, p:{service:$('mkSvc').value, weeks:freq}});
       if(error){ flash('Not made: ' + error.message); go.disabled = false; sum(); return; }
       const n = (data && data.made || []).length;
+      // the property's job status may have changed with its new job
+      { const r = await sb.from('portfolio_sites').select('*').in('id', ids); (r.data||[]).forEach(x=>{ siteData(x); sites[x.id] = x; }); }
       await loadPJobs(); mkOpen = false; render();
       flash(n ? `${n} job${n===1?'':'s'} made – book them on the account or in Jobs` : 'Those properties already have jobs');
     };

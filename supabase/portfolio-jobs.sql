@@ -53,7 +53,8 @@ revoke execute on function public.portfolio_make_jobs(uuid, jsonb, jsonb) from p
 grant execute on function public.portfolio_make_jobs(uuid, jsonb, jsonb) to authenticated;
 
 -- the property's job status follows its job's visits
-create or replace function public.portfolio_job_refresh(p_job uuid) returns void
+drop function if exists public.portfolio_job_refresh(uuid);
+create or replace function public.portfolio_job_refresh(p_job uuid, p_from_visit boolean default true) returns void
 language plpgsql security definer set search_path = public as $$
 declare jb jobs; s portfolio_sites; j jsonb; nj jsonb; nxt visits; lst visits; work text;
   blank jsonb := '{"status":"","booked":"","done":"","reason":"","shareReport":false,"report":{"work":"","condition":"","issues":"","recommend":""}}';
@@ -94,8 +95,8 @@ begin
       nj := nj || jsonb_build_object('report', coalesce(nj->'report', '{}'::jsonb) || jsonb_build_object('work', work));
     end if;
     if lst.status <> 'done' and coalesce(nj->>'reason', '') = '' then nj := nj || '{"reason":"We couldn''t get access to the property."}'::jsonb; end if;
-  elsif j->>'status' = 'booked' then
-    nj := j || '{"status":"","booked":""}'::jsonb;     -- the booking was cancelled
+  elsif j->>'status' = 'booked' and p_from_visit then
+    nj := j || '{"status":"","booked":""}'::jsonb;     -- the booking was cancelled (a date typed in by hand before the job existed is kept)
   else
     return;
   end if;
@@ -105,7 +106,7 @@ begin
     perform set_config('purgo.job_sync', '', true);
   end if;
 end $$;
-revoke execute on function public.portfolio_job_refresh(uuid) from public, anon, authenticated;
+revoke execute on function public.portfolio_job_refresh(uuid, boolean) from public, anon, authenticated;
 
 create or replace function public.visits_portfolio_sync() returns trigger
 language plpgsql security definer set search_path = public as $$
@@ -122,7 +123,7 @@ create trigger visits_portfolio_sync after insert or delete or update of status,
 create or replace function public.jobs_portfolio_sync() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  if new.portfolio_site_id is not null and (tg_op = 'INSERT' or new.portfolio_site_id is distinct from old.portfolio_site_id) then perform public.portfolio_job_refresh(new.id); end if;
+  if new.portfolio_site_id is not null and (tg_op = 'INSERT' or new.portfolio_site_id is distinct from old.portfolio_site_id) then perform public.portfolio_job_refresh(new.id, false); end if;
   return null;
 end $$;
 drop trigger if exists jobs_portfolio_sync on public.jobs;
