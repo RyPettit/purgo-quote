@@ -818,7 +818,7 @@ small.fu-next.due{color:var(--bad)!important}
 .pf-tbl table.pf-ptbl{min-width:720px}
 .jr-modal{position:fixed;inset:0;background:rgba(10,24,36,.55);z-index:70;display:flex;align-items:flex-start;justify-content:center;padding:24px 12px;overflow:auto}
 .jr-modal[hidden]{display:none}
-.jr-box{width:100%;max-width:920px;margin:0}
+.jr-box{width:100%;max-width:920px;margin:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.25)}
 body.jr-open{overflow:hidden}
 .jr-cap{width:100%;font-size:.8rem;padding:4px 6px;margin-top:4px}
 .jr-ph-acts{display:flex;gap:4px;margin-top:4px}.jr-ph-acts .btn{flex:1}.jr-ph-acts .del{flex:0 0 auto}

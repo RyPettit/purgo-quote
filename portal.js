@@ -228,7 +228,8 @@ const PORTAL = (()=>{
   function historyOf(s){
     const h = (s.history||[]).slice();
     (s.reports||[]).forEach(r=> h.push({done:r.done, status:'done', services:r.service, work:(r.report||{}).work, report:r.report, photos:jobPh(r.photos)}));
-    if(['done','noaccess'].includes(js(s))) h.unshift({done:(s.job||{}).done, status:js(s), services:SVCN[P.service]||'Gutter clearance', work:s.report && s.report.work, report:s.report, reason:(s.job||{}).reason, photos:s.photos||[]});
+    // a property without a job keeps its old single report; with jobs, reports come from the jobs (filed above, current ones on the job)
+    if(['done','noaccess'].includes(js(s)) && !(s.jobs||[]).length) h.unshift({done:(s.job||{}).done, status:js(s), services:SVCN[P.service]||'Gutter clearance', work:s.report && s.report.work, report:s.report, reason:(s.job||{}).reason, photos:s.photos||[]});
     return h.sort((a,b)=>String(b.done||'').localeCompare(String(a.done||'')));
   }
   function visitHTML(e, s){
