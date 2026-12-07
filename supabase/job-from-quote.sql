@@ -49,12 +49,12 @@ begin
   select * into q from quotes where id = jb.quote_id;
   select * into qc from quote_costs where quote_id = jb.quote_id;
   if qc.quote_id is null then return; end if;
-  sh := case when jb.quote_sections is null or coalesce(q.total, 0) <= 0 then 1
+  sh := case when jb.quote_sections is null or jsonb_typeof(jb.quote_sections) <> 'array' or coalesce(q.total, 0) <= 0 then 1
              else least(1, greatest(0, (coalesce(jb.price, 0) + coalesce(jb.first_surcharge, 0)) / q.total)) end;
   if jb.quote_sections is not null and jsonb_typeof(qc.costs->'by_group') = 'object' then
     select coalesce(sum(e.value::numeric), 0) into allg from jsonb_each_text(qc.costs->'by_group') e;
     select coalesce(sum(e.value::numeric), 0) into part from jsonb_each_text(qc.costs->'by_group') e
-      where exists (select 1 from unnest(jb.quote_sections) n where n = e.key or n like e.key || '%' or e.key like n || '%');
+      where exists (select 1 from jsonb_array_elements_text(jb.quote_sections) n where n = e.key or n like e.key || '%' or e.key like n || '%');
     cost := part + greatest(0, coalesce(qc.cost_total, 0) - allg) * sh;
   else
     cost := coalesce(qc.cost_total, 0) * sh;
