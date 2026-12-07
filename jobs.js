@@ -149,7 +149,7 @@ const JOBS = (()=>{
         <small>${esc(SVC_SHORT[j.service]||'')}${j.title?' · '+esc(j.title):''} · ${esc(where(j))}</small>
         ${j.notes ? `<small>Access: ${esc(j.notes)}</small>` : ''}${v.notes ? `<small>Note: ${esc(v.notes)}</small>` : ''}
         ${v.gcal_error ? `<small class="jb-err">Calendar: ${esc(v.gcal_error)}</small>` : ''}</div>
-      <div class="v">${gbp(+(v.price ?? j.price) || 0)}${+v.surcharge>0?`<small>incl. ${gbp(+v.surcharge)} first clean</small>`:''}${v.status!=='booked' ? `<small class="pill ${v.status==='done'?'accepted':'declined'}">${VST[v.status]}</small>` : ''}</div>
+      <div class="v">${gbp(+(v.price ?? j.price) || 0)}${+v.surcharge>0?`<small>incl. ${gbp(+v.surcharge)} first clean</small>`:''}${+v.discount>0?`<small>less ${gbp(+v.discount)} discount</small>`:''}${v.status!=='booked' ? `<small class="pill ${v.status==='done'?'accepted':'declined'}">${VST[v.status]}</small>` : ''}</div>
       <div class="qacts">${v.status==='booked' ? `<button class="btn sm pri" type="button" data-vdone="${v.id}">Done</button><button class="btn sm" type="button" data-vmove="${v.id}">Move</button><button class="btn sm" type="button" data-vskip="${v.id}">Skip</button>`
         : `<button class="btn sm" type="button" data-vundo="${v.id}">Undo</button>`}</div>
       ${isMove ? `<div class="fields jb-move wide">
@@ -571,7 +571,52 @@ const JOBS = (()=>{
     const fs = surchargeOf(qt, names, p.frequency_weeks);
     return fs > 0 ? {...p, price:Math.max(0, Math.round((p.price - fs)*100)/100), first_surcharge:fs} : p;
   }
+  // the quote's job sheet for this job: just the sections it covers (and the travel / set-up lines on the first job)
+  const SEC_KEY = {Windows:'windows', Gutters:'gutters', 'Roof cleaning':'roof', 'Pressure washing':'pressure'};
+  const secOf = n => Object.keys(SEC_KEY).find(k=> String(n||'').startsWith(k)) || '';
+  function jobSheet(qt, names, withFixed){
+    const ws = qt.worksheet, keep = n => !names || names.includes(n) || (withFixed!==false && !secOf(n));
+    const base = {quote_no:qt.quote_no, quote_id:qt.id, sections:names||null};
+    if(!ws) return Object.assign(base, {legacy:true, groups:(qt.lines||[]).filter(g=>keep(g.name))});
+    const secs = names ? names.map(secOf) : null;
+    const inputs = Object.fromEntries(Object.entries(ws.inputs||{}).filter(([k])=> !secs || secs.some(x=>SEC_KEY[x]===k)));
+    const tasks = (ws.tasks||[]).filter(t=> !secs || !secOf(t.label) && !/^Tower/.test(t.label) || secs.includes(secOf(t.label)) || (/^Tower/.test(t.label) && secs.includes('Roof cleaning')));
+    return Object.assign(base, ws, {groups:(ws.groups||[]).filter(g=>keep(g.name)), materials:(ws.materials||[]).filter(m=>keep(m.group)), inputs, tasks,
+      onsite_h: names ? Math.round(tasks.reduce((t,x)=>t+x.hours,0)*100)/100 : ws.onsite_h});
+  }
+  function sheetExtras(sheet){
+    const x = {quote_detail:sheet};
+    if(sheet && +sheet.onsite_h > 0) x.duration_min = Math.max(15, Math.ceil(sheet.onsite_h*60/5)*5);
+    if(sheet && sheet.job_notes) x.notes = sheet.job_notes;
+    return x;
+  }
   function prefillFromQuote(qt, names, withFixed){
+    const p = prefillFromQuote0(qt, names, withFixed);
+    return Object.assign(p, withDiscount(p, qt, names && names.length ? names : null, withFixed), sheetExtras(jobSheet(qt, names && names.length ? names : null, withFixed)));
+  }
+  // the quote's discounts for the sections this job covers (amounts before VAT on the quote; the job is priced with VAT)
+  function quoteDiscount(qt, names, withFixed, regular){
+    const opt = optionsOf(qt), f = (qt.state||{}).form||{}, vat = 1 + (opt.vatRate||0)/100, parts = []; let off = 0;
+    const keyOf = n => (DISC.find(([, m])=>m(n))||[])[0];
+    const take = (s, scale)=>{ const d = round2(((+s.pre||0) - (+s.sub||0)) * scale); if(!(d > 0.004)) return; off += d;
+      const k = keyOf(s.name), why = k ? String(f['ds'+k+'R']||'').trim() : '', v = k ? +f['ds'+k+'V']||0 : 0, pct = k && f['ds'+k+'T']!=='gbp';
+      parts.push(`${why || 'Discount'} (${v ? (pct ? `${v}% off` : `${gbp(v * vat)} off`) : `${gbp(d * vat)} off`} ${s.name})`); };
+    opt.sections.filter(s=>!names || names.includes(s.name)).forEach(s=>{
+      let sc = 1;
+      // on a regular window clean, the share of the discount that came off the First Clean Surcharge stays with the surcharge
+      if(regular && /^Windows/.test(s.name) && +s.pre > 0){ const g = (qt.lines||[]).find(x=>x.name===s.name);
+        const raw = g ? (g.lines||[]).filter(l=>l.label===FCS).reduce((t,l)=>t+(+l.amt||0),0) : 0; sc = Math.max(0, 1 - raw / s.pre); }
+      take(s, sc); });
+    if(withFixed!==false) (opt.fixed||[]).forEach(s=>take(s, 1));
+    if(+opt.adj < 0){ off += -opt.adj; parts.push(`Discount (${gbp(-opt.adj * vat)} off the whole quote)`); }   // pickPrice takes it off every job from the quote
+    return {off:round2(off * vat), note:parts.join(' + ')};
+  }
+  function withDiscount(p, qt, names, withFixed){
+    const d = quoteDiscount(qt, names, withFixed, !!p.frequency_weeks);
+    if(!(d.off > 0)) return {};
+    return {base_price:round2((+p.price||0) + d.off), discount_type:'gbp', discount_value:d.off, discount_note:d.note, discount_ask:true};
+  }
+  function prefillFromQuote0(qt, names, withFixed){
     const f = ((qt.state||{}).form||{});
     if(names && names.length){
       const opt = optionsOf(qt), p = pickPrice(opt, names, withFixed);
@@ -589,11 +634,12 @@ const JOBS = (()=>{
     const off = type==='pct' ? base*Math.min(val,100)/100 : Math.min(val, base); return Math.round((base-off)*100)/100; }
   function discText(j){ if(!(+j.discount_value>0) || !j.discount_type) return '';
     const what = j.discount_type==='pct' ? `${+j.discount_value}% off` : `${gbp(+j.discount_value)} off`;
-    return `${what} ${gbp(+j.base_price||0)}${j.discount_note?' · '+j.discount_note:''}`; }
+    return `${what} ${gbp(+j.base_price||0)}${j.discount_first_only?' · first visit only':''}${j.discount_note?' · '+j.discount_note:''}`; }
   function jobForm(d, j){
     const props = d.props || [];
     const pickAddr = props.find(p=>p.id===j.address_id) || (j.line ? props.find(p=>(p.line||'').toLowerCase()===String(j.line).toLowerCase()) : null) || (!j.id && props.length===1 ? props[0] : null);
     return `<div class="fields ac-cform jb-form" style="padding:10px 0;border-bottom:1px solid var(--line)">
+      ${j.quote_detail && !j.id ? `<details class="wide jb-carry"><summary>Carried over from the quote: ${(j.quote_detail.groups||[]).reduce((t,g)=>t+(g.lines||[]).length,0)} priced lines${(j.quote_detail.materials||[]).length?`, ${j.quote_detail.materials.length} materials`:''}${j.quote_detail.onsite_h?`, about ${fmtHrs(j.quote_detail.onsite_h)} on site`:''}</summary>${sheetHTML(j.quote_detail, null)}</details>` : ''}
       ${j.portfolio_site_id && !j.id ? `<p class="hint wide" style="margin:0">For a portfolio property – this job shows on the property's page, and the property's status follows its visits.</p>` : ''}
       ${props.length ? `<label class="f wide">Address<select id="jfAddr"><option value="">Type an address below</option>${props.map(p=>`<option value="${p.id}" ${pickAddr&&pickAddr.id===p.id?'selected':''}>${esc([p.line,p.postcode].filter(Boolean).join(', '))}</option>`).join('')}</select></label>` : ''}
       <label class="f">Address line<input id="jfLine" value="${esc(pickAddr ? pickAddr.line||'' : j.line||'')}"></label>
@@ -603,6 +649,10 @@ const JOBS = (()=>{
       <label class="f">Discount<span class="inrow"><select id="jfDT" aria-label="Discount type" style="flex:0 0 64px;width:64px"><option value="pct" ${j.discount_type!=='gbp'?'selected':''}>%</option><option value="gbp" ${j.discount_type==='gbp'?'selected':''}>£</option></select><input id="jfDV" type="number" step="0.5" min="0" inputmode="decimal" value="${+j.discount_value||0}"></span></label>
       <label class="f">Discount reason<input id="jfDR" value="${esc(j.discount_note||'')}" placeholder="e.g. Neighbour discount"></label>
       <div class="f"><span>Charged per visit</span><b id="jfNet" style="font-size:1.05rem;color:var(--ink)"></b></div>
+      <div class="f wide jf-dscope"><span>Regular job – apply the discount to</span><span class="inrow" style="gap:16px;flex-wrap:wrap">
+        <label class="ck"><input type="radio" name="jfDS" value="all" ${j.id && !j.discount_first_only ? 'checked' : ''}> Every visit</label>
+        <label class="ck"><input type="radio" name="jfDS" value="first" ${j.id && j.discount_first_only ? 'checked' : ''}> The first visit only</label></span>
+        ${!j.id ? `<small class="hint">${j.discount_ask ? 'Carried over from the quote. ' : ''}Choose one before saving.</small>` : ''}</div>
       <label class="f jf-fcs">First Clean Surcharge (£)<input id="jfFcs" type="number" step="0.01" min="0" inputmode="decimal" value="${+j.first_surcharge>0 ? +j.first_surcharge : ''}" placeholder="0"><small class="hint">Added to the first clean only</small></label>
       <label class="f wide">What's included<input id="jfTitle" value="${esc(j.title||'')}" placeholder="e.g. Front & back, conservatory, frames every 3rd clean"></label>
       <label class="f">How often<select id="jfFreq">${freqOpts(j)}</select></label>
@@ -630,7 +680,7 @@ const JOBS = (()=>{
       return `Booked ${fmtDay(b[0].date)}${b.length>1?` (+${b.length-1} more)`:''}`; };
     const vrow = v => `<div class="jb-v ${v.status}"><div class="jb-t">${fmtDay(v.date)}<small>${v.start_time?hm(v.start_time):''}</small></div>
       <div class="m">${calDot(v.calendar_id)}<b>${esc(jobName(v.job_id))}${v.extra?' <span class="hint">· another visit</span>':''}</b><small>${esc(calName(v.calendar_id))}${v.done_by_name&&v.status==='done'?' · done by '+esc(v.done_by_name):''}${v.notes?' · '+esc(v.notes):''}</small></div>
-      <div class="v">${gbp(+v.price||0)}${+v.surcharge>0?`<small>incl. ${gbp(+v.surcharge)} first clean</small>`:''}${v.status!=='booked'?`<small class="pill ${v.status==='done'?'accepted':'declined'}">${VST[v.status]}</small>`:''}</div>
+      <div class="v">${gbp(+v.price||0)}${+v.surcharge>0?`<small>incl. ${gbp(+v.surcharge)} first clean</small>`:''}${+v.discount>0?`<small>less ${gbp(+v.discount)} discount</small>`:''}${v.status!=='booked'?`<small class="pill ${v.status==='done'?'accepted':'declined'}">${VST[v.status]}</small>`:''}</div>
       <div class="qacts">${v.status==='booked' ? `<button class="btn sm pri" type="button" data-vdone="${v.id}">Done</button><button class="btn sm" type="button" data-vmove="${v.id}">Move</button>` : `<button class="btn sm" type="button" data-vundo="${v.id}">Undo</button>`}</div>
       ${moving===v.id ? `<div class="fields jb-move wide"><label class="f">Date<input type="date" id="mvDate" value="${v.date}"></label><label class="f">Time<input type="time" id="mvTime" value="${hm(v.start_time)}"></label><label class="f">Calendar<select id="mvCal">${calOpts(v.calendar_id)}</select></label><label class="f">Note<input id="mvNote" value="${esc(v.notes||'')}"></label>
         <div class="vb-actions wide"><button class="btn sm del" type="button" id="mvDel">Cancel booking</button><button class="btn sm" type="button" id="mvCancel">Close</button><button class="btn sm pri" type="button" id="mvSave">Save</button></div></div>` : ''}</div>`;
@@ -641,7 +691,7 @@ const JOBS = (()=>{
       ${J.jobs.map(j=> acc.editing===j.id ? jobForm(d, j) : `<div class="qitem jb-acj ${j.status}"><div class="m"><b>${esc(SVC[j.service])}${j.title?` <span class="hint">· ${esc(j.title)}</span>`:''}</b><small>JB-${j.job_no} · ${esc(where(j)||'no address')}</small>
           <small>${freqLabel(j.frequency_weeks, j.monthly)}${j.round_id?' · '+esc((rounds.find(r=>r.id===j.round_id)||{}).name||'round'):''} · ${calDot(j.calendar_id)}${esc(calName(j.calendar_id))} · <b class="${j.status==='active'&&!bookedOf(j.id).length&&(!j.next_due||j.next_due<=addDays(today(),horizon))?'jb-od':''}">${jobState(j)}</b></small>${j.notes?`<small>Access: ${esc(j.notes)}</small>`:''}</div>
           <div class="v">${gbp(+j.price||0)}${discText(j)?`<small>${esc(discText(j))}</small>`:''}${+j.first_surcharge>0?`<small>+ ${gbp(+j.first_surcharge)} first clean</small>`:''}</div>
-          <div class="qacts">${j.status==='active' ? `${!bookedOf(j.id).length ? `<button class="btn sm pri" type="button" data-jbook="${j.id}">${doneOf(j.id).length?'Book next':'Book'}</button>` : ''}${bookedOf(j.id).length || doneOf(j.id).length ? `<button class="btn sm" type="button" data-jextra="${j.id}" title="Another visit for the same work – the report stays open">+ Another visit</button>` : ''}` : ''}<button class="btn sm" type="button" data-jrep="${j.id}">Report</button><button class="btn sm" type="button" data-jedit="${j.id}">Edit</button></div>
+          <div class="qacts">${j.status==='active' ? `${!bookedOf(j.id).length ? `<button class="btn sm pri" type="button" data-jbook="${j.id}">${doneOf(j.id).length?'Book next':'Book'}</button>` : ''}${bookedOf(j.id).length || doneOf(j.id).length ? `<button class="btn sm" type="button" data-jextra="${j.id}" title="Another visit for the same work – the report stays open">+ Another visit</button>` : ''}` : ''}${j.quote_detail ? `<button class="btn sm" type="button" data-jsheet="${j.id}">Job sheet</button>` : ''}<button class="btn sm" type="button" data-jrep="${j.id}">Report</button><button class="btn sm" type="button" data-jedit="${j.id}">Edit</button></div>
           ${acc.bookFor===j.id ? `<div class="fields jb-move wide"><p class="hint wide" style="margin:0">${acc.bookExtra ? 'Another visit for the same work (e.g. a second day to finish). The job\'s report and photos stay open.' : doneOf(j.id).length ? 'The next visit. The report and photos so far are filed into the work history when you book it.' : 'The first visit for this job.'}</p><label class="f">Date<input type="date" id="jbDate" value="${j.next_due && j.next_due>today() ? j.next_due : addDays(today(),1)}"></label><label class="f">Time<input type="time" id="jbTime"></label><label class="f">Calendar<select id="jbCal">${calOpts(j.calendar_id || (defCal()||{}).id)}</select></label>
             <div class="vb-actions wide"><button class="btn sm" type="button" id="jbCancel">Cancel</button><button class="btn sm pri" type="button" id="jbGo">${acc.bookExtra?'Add visit':'Book visit'}</button></div></div>` : ''}</div>`).join('')}
       ${!J.jobs.length && acc.editing!=='new' ? `<p class="hint">No jobs yet. Add their regular window clean or a one-off job here${d.quotes.some(q=>q.status==='accepted') ? ', or press Make job on an accepted quote' : ''}.</p>` : ''}
@@ -657,6 +707,7 @@ const JOBS = (()=>{
     if($('jaNew')) $('jaNew').onclick = ()=>{ acc.editing = 'new'; acc.prefill = null; again(true); };
     el.querySelectorAll('[data-jedit]').forEach(b=> b.onclick = ()=>{ acc.editing = b.dataset.jedit; acc.bookFor = null; again(true); });
     el.querySelectorAll('[data-jrep]').forEach(b=> b.onclick = ()=> report(b.dataset.jrep));
+    el.querySelectorAll('[data-jsheet]').forEach(b=> b.onclick = ()=> showSheet(b.dataset.jsheet));
     el.querySelectorAll('[data-jbook]').forEach(b=> b.onclick = ()=>{ acc.bookFor = acc.bookFor===b.dataset.jbook && !acc.bookExtra ? null : b.dataset.jbook; acc.bookExtra = false; again(true); });
     el.querySelectorAll('[data-jextra]').forEach(b=> b.onclick = ()=>{ acc.bookFor = acc.bookFor===b.dataset.jextra && acc.bookExtra ? null : b.dataset.jextra; acc.bookExtra = true; again(true); });
     if($('jbGo')){
@@ -669,9 +720,12 @@ const JOBS = (()=>{
     if($('jfAddr')) $('jfAddr').onchange = e=>{ const p = (d.props||[]).find(x=>x.id===e.target.value); if(p){ $('jfLine').value = p.line||''; $('jfPc').value = p.postcode||''; } };
     if($('jfRound')) $('jfRound').onchange = e=>{ const r = rounds.find(x=>x.id===e.target.value); if(r){ if(!$('jfFreq').value) $('jfFreq').value = r.monthly ? 'm' : String(r.frequency_weeks); if(r.calendar_id) $('jfCal').value = r.calendar_id; if($('jfSvc').value!=='windows') $('jfSvc').value = 'windows'; } };
     if($('jfSave')){
-      const showNet = ()=>{ const b = +$('jfPrice').value||0, n = jobNet(b, $('jfDT').value, $('jfDV').value);
-        $('jfNet').textContent = gbp(n) + (n<b ? ` (${gbp(b-n)} off)` : ''); };
-      ['jfPrice','jfDT','jfDV'].forEach(id=>{ $(id).addEventListener('input', showNet); $(id).addEventListener('change', showNet); }); showNet();
+      const dScope = ()=>{ const r = document.querySelector('input[name="jfDS"]:checked'); return r ? r.value : ''; };
+      const showNet = ()=>{ const b = +$('jfPrice').value||0, n = jobNet(b, $('jfDT').value, $('jfDV').value), reg = !!$('jfFreq').value;
+        const w = document.querySelector('.jf-dscope'); if(w) w.hidden = !(reg && n<b);
+        $('jfNet').textContent = reg && n<b && dScope()==='first' ? `${gbp(n)} first visit, then ${gbp(b)}` : gbp(n) + (n<b ? ` (${gbp(b-n)} off)` : ''); };
+      ['jfPrice','jfDT','jfDV','jfFreq'].forEach(id=>{ $(id).addEventListener('input', showNet); $(id).addEventListener('change', showNet); });
+      document.querySelectorAll('input[name="jfDS"]').forEach(r=> r.addEventListener('change', showNet)); showNet();
       const showFcs = ()=>{ const w = document.querySelector('.jf-fcs'); if(w) w.hidden = !$('jfFreq').value && !(+$('jfFcs').value>0); };
       $('jfFreq').addEventListener('change', showFcs); showFcs();
       $('jfCancel').onclick = ()=>{ acc.editing = null; acc.prefill = null; again(true); };
@@ -682,11 +736,16 @@ const JOBS = (()=>{
           first_surcharge:Math.max(0, Math.round((+$('jfFcs').value||0)*100)/100), next_due:$('jfDue').value||null, round_id:$('jfRound').value||null, calendar_id:$('jfCal').value||null, duration_min:Math.max(5, +$('jfDur').value||30), notes:$('jfNotes').value.trim()||null};
         if($('jfStatus')) v.status = $('jfStatus').value;
         if(v.discount_type==='pct' && v.discount_value>100){ flash('A discount can\'t be more than 100%'); return; }
+        v.discount_first_only = false;
+        if(v.discount_value>0 && (v.frequency_weeks || v.monthly)){
+          const sc = dScope(); if(!sc){ flash('Choose whether the discount is for every visit or the first visit only'); document.querySelector('.jf-dscope').scrollIntoView({block:'center'}); return; }
+          if(sc==='first'){ v.discount_first_only = true; v.price = v.base_price; }   // the first visit gets the discount; later visits are full price
+        }
         if(!v.line && !v.postcode){ flash('Add the address for this job'); return; }
         if(!(v.price>0) && !confirmInline('jf0', 'No price set. Press Save again to save it at £0.')) return;
         if(v.round_id && v.round_id!==old.round_id){ v.round_order = jobs.filter(j=>j.round_id===v.round_id).length + 1; }
         if(!v.round_id) v.round_order = null;
-        if(id==='new'){ v.created_by_name = ME.name; if(acc.prefill && acc.prefill.portfolio_site_id) v.portfolio_site_id = acc.prefill.portfolio_site_id; if(acc.prefill && acc.prefill.quote_id){ v.quote_id = acc.prefill.quote_id; if(acc.prefill.quote_sections) v.quote_sections = acc.prefill.quote_sections; } }
+        if(id==='new'){ v.created_by_name = ME.name; if(acc.prefill && acc.prefill.portfolio_site_id) v.portfolio_site_id = acc.prefill.portfolio_site_id; if(acc.prefill && acc.prefill.quote_id){ v.quote_id = acc.prefill.quote_id; if(acc.prefill.quote_sections) v.quote_sections = acc.prefill.quote_sections; if(acc.prefill.quote_detail) v.quote_detail = acc.prefill.quote_detail; } }
         $('jfSave').disabled = true;
         const r = id==='new' ? await sb.from('jobs').insert(v).select('id,account_id,price,duration_min,calendar_id').single() : await sb.from('jobs').update(v).eq('id', id);
         if(r.error){ flash('Could not save: ' + r.error.message); $('jfSave').disabled = false; return; }
@@ -722,7 +781,7 @@ const JOBS = (()=>{
     host.hidden = false; host.innerHTML = `<div class="jr-box card"><p class="hint">Loading the job…</p></div>`;
     document.body.classList.add('jr-open');
     const [j, v, ph, fr] = await Promise.all([
-      sb.from('jobs').select('id,job_no,account_id,service,title,line,postcode,price,frequency_weeks,monthly,status,report,report_shared,portfolio_site_id,calendar_id,duration_min,accounts(name)').eq('id', jobId).maybeSingle(),
+      sb.from('jobs').select('id,job_no,account_id,service,title,line,postcode,price,frequency_weeks,monthly,status,report,report_shared,portfolio_site_id,calendar_id,duration_min,quote_detail,accounts(name)').eq('id', jobId).maybeSingle(),
       sb.from('visits').select('id,date,start_time,status,skip_reason,notes,extra,calendar_id').eq('job_id', jobId).neq('status','cancelled').order('date', {ascending:false}).limit(60),
       sb.from('visit_photos').select('id,visit_id,kind,path,caption,name,share,report_id,created_at').eq('job_id', jobId).order('created_at'),
       sb.from('job_reports').select('id,done_on,service,report,shared,created_by_name,created_at').eq('job_id', jobId).order('created_at', {ascending:false})]);
@@ -757,6 +816,7 @@ const JOBS = (()=>{
     $('jrModal').innerHTML = `<div class="jr-box card">
       <div class="pf-maphead"><div><p class="hint" style="margin:0">JOB JB-${J.job_no} · ${esc((J.accounts||{}).name||'')}</p><h2 class="vtitle" style="margin:2px 0 0;font-size:1.25rem">${esc(SVC[J.service]||'Job')}${J.title?' – '+esc(J.title):''}</h2>
         <p class="sub" style="margin:2px 0 0">${esc([J.line, J.postcode].filter(Boolean).join(', '))} · ${freqLabel(J.frequency_weeks, J.monthly)} · ${gbp(+J.price||0)}</p></div><button class="btn" type="button" data-jrclose>Close</button></div>
+      ${J.quote_detail ? `<details class="jb-carry" style="margin-top:10px"><summary>Job sheet from the quote${sheetMats(J.quote_detail) ? ' · materials: ' + esc(sheetMats(J.quote_detail)) : ''}</summary>${sheetHTML(J.quote_detail, null)}</details>` : ''}
       <h3 class="pf-h4">Visits</h3>
       ${open.length ? `<div class="qlist">${open.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(x=>`<div class="qitem"><div class="m"><b>${fmtDay(x.date)}${x.start_time?' · '+hm(x.start_time):''}</b><small>${x.extra?'Another visit for the same work':'Visit'}${x.notes?' · '+esc(x.notes):''}</small></div><span class="pill ${x.status==='done'?'accepted':x.status==='booked'?'sent':'declined'}">${VST[x.status]||x.status}</span></div>`).join('')}</div>` : '<p class="hint" style="margin:0">No visits booked for this report yet.</p>'}
       ${J.status==='active' ? (rp.addVisit ? `<div class="fields jb-move" style="margin-top:8px"><label class="f">Date<input type="date" id="jrVDate" value="${addDays(today(),1)}"></label><label class="f">Time<input type="time" id="jrVTime"></label><label class="f">Calendar<select id="jrVCal">${calOpts(J.calendar_id || (defCal()||{}).id)}</select></label>
@@ -835,12 +895,51 @@ const JOBS = (()=>{
       return await new Promise(r=> cv.toBlob(b=> r(b||file), 'image/jpeg', .82)); }catch(e){ return file; }
   }
 
+  /* ---------- the job sheet carried from the quote (supabase/job-from-quote.sql) ---------- */
+  const yes = b => b ? 'yes' : 'no';
+  function matText(m){ return `${m.qty!=null && m.qty!=='' ? m.qty + (m.unit ? ' ' + m.unit : ' ×') + ' ' : ''}${m.name}${m.use ? ' (' + m.use + ')' : ''}`; }
+  function sheetHTML(qd, costs){
+    if(!qd) return '';
+    const g = qd.groups||[], mats = qd.materials||[], inp = qd.inputs||{}, tasks = (qd.tasks||[]).filter(t=>t.hours>0);
+    const meas = [];
+    if(inp.windows) meas.push(`<b>Windows:</b> ${inp.windows.count} windows · ${({T:'terrace',S:'semi-detached',D:'detached'})[inp.windows.type]||''} · ${inp.windows.storeys==='4'?'4+':inp.windows.storeys} storey · sills ${yes(inp.windows.sills)}${inp.windows.first_clean?' · first clean':''}`);
+    if(inp.gutters) meas.push(`<b>Gutters:</b> ${inp.gutters.metres} m · ${inp.gutters.storeys==='4'?'4+':inp.gutters.storeys} storey${inp.gutters.guards?` · ${inp.gutters.guards} downpipe guards`:''}${inp.gutters.fascia_m?` · fascia ${inp.gutters.fascia_m} m`:''}${inp.gutters.conservatory?' · over conservatory':''}${inp.gutters.heavy?' · heavy blockage':''}${inp.gutters.repairs?' · repairs: '+esc(inp.gutters.repairs):''}`);
+    if(inp.roof) meas.push(`<b>Roof:</b> ${(inp.roof.sections||[]).map(r=>`${esc(r.name)} ${r.sqm} m² (${esc(r.cover)}, ${esc(r.pitch)} pitch, ${esc(r.method)})`).join('; ')} · ${inp.roof.storeys} storey · moss ${esc(inp.roof.moss||'')}${inp.roof.positions?` · tower ${inp.roof.positions} position${inp.roof.positions>1?'s':''}`:''}`);
+    if(inp.pressure) meas.push(`<b>Pressure washing:</b> ${inp.pressure.map(r=>`${esc(r.name)} ${r.sqm} m² ${esc(r.surface)} (${esc(r.soiling)} soiling${r.sand?', re-sand':''}${r.chemicals.length?', '+esc(r.chemicals.join(', ')):''})`).join('; ')}`);
+    return `<div class="jb-sheet">
+      <p class="hint" style="margin:0 0 6px">From quote ${qd.quote_no ? (typeof noLabel==='function' ? noLabel(qd.quote_no) : 'PQ-'+qd.quote_no) : ''}${qd.sections ? ' · ' + esc(qd.sections.join(', ')) : ''}${qd.legacy ? ' · saved before job sheets existed: open and save the quote again to carry over its measurements, time and materials' : ''}</p>
+      ${meas.length ? `<h4 class="pf-h4">Measured</h4><div class="jb-sheet-l">${meas.map(x=>`<div>${x}</div>`).join('')}</div>` : ''}
+      ${g.length ? `<h4 class="pf-h4">Work</h4><table class="jb-tbl">${g.map(x=>`<tr class="jb-g"><td colspan="2">${esc(x.name)}</td></tr>${(x.lines||[]).map(l=>`<tr><td>${esc(l.label)}${l.detail?`<small>${esc(l.detail)}</small>`:''}</td><td class="r">${gbp(+l.amt||0)}</td></tr>`).join('')}`).join('')}</table>` : ''}
+      ${tasks.length || qd.onsite_h ? `<h4 class="pf-h4">Time</h4><div class="jb-sheet-l"><div>About <b>${fmtHrs(qd.onsite_h)}</b> on site with a crew of ${qd.crew||1}${qd.travel_h?` · ${fmtHrs(qd.travel_h)} travelling (return)`:''}</div>${tasks.map(t=>`<div>${esc(t.label)}: ${fmtHrs(t.hours)}${t.workers>1?` × ${t.workers} people`:''}</div>`).join('')}</div>` : ''}
+      ${mats.length ? `<h4 class="pf-h4">Materials &amp; kit</h4><div class="jb-sheet-l">${mats.map(m=>`<div>${esc(matText(m))}${costs && m.cost!=null ? ` <small class="hint">${gbp(m.cost)}</small>` : ''}</div>`).join('')}</div>` : ''}
+      ${(qd.method||[]).length ? `<h4 class="pf-h4">Method notes</h4><div class="jb-sheet-l">${qd.method.map(n=>`<div>${esc(n)}</div>`).join('')}</div>` : ''}
+      ${qd.job_notes ? `<h4 class="pf-h4">Job notes</h4><div class="jb-sheet-l"><div>${esc(qd.job_notes)}</div></div>` : ''}
+      ${costs ? `<h4 class="pf-h4">Estimated cost &amp; profit per visit <small class="hint">admin only</small></h4><div class="jb-sheet-l">
+        <div>Cost <b>${gbp(+costs.cost_total||0)}</b> · profit <b>${gbp(+costs.profit||0)}</b> · margin ${(+costs.margin||0).toFixed(1)}%${+costs.share<1?` <small class="hint">(${Math.round(costs.share*100)}% of the quote)</small>`:''}</div>
+        ${+costs.share<1 && costs.costs && costs.costs.by_group ? (()=>{ const bg = costs.costs.by_group, mine = Object.entries(bg).filter(([k])=>(qd.sections||[]).some(n=>n===k||n.startsWith(k)||k.startsWith(n))), all = Object.values(bg).reduce((t,v)=>t+(+v||0),0), shared = Math.max(0, (+((costs.costs.lines||[]).reduce((t,l)=>t+(+l.amt||0),0)))-all);
+            return mine.map(([k,v])=>`<div><small>${esc(k)}: labour, materials and fuel ${gbp(+v||0)}</small></div>`).join('') + `<div><small>Share of set-up, travel and van: ${gbp(shared*(+costs.share||0))}</small></div>`; })()
+          : ((costs.costs||{}).lines||[]).map(l=>`<div><small>${esc(l.label)}: ${gbp((+l.amt||0)*(+costs.share||1))}${l.detail?' · '+esc(l.detail):''}</small></div>`).join('')}</div>` : ''}
+    </div>`;
+  }
+  const fmtHrs = h => { const m = Math.round((+h||0)*60); return m>=60 ? `${Math.floor(m/60)}h${m%60?' '+(m%60)+'m':''}` : `${m} min`; };
+  const sheetMats = qd => (qd && qd.materials || []).map(matText).join(' · ');
+  async function showSheet(jobId){
+    const [j, c] = await Promise.all([sb.from('jobs').select('job_no,title,service,quote_detail').eq('id', jobId).maybeSingle(),
+      ROLE==='admin' ? sb.from('job_costs').select('*').eq('job_id', jobId).maybeSingle() : Promise.resolve({data:null})]);
+    if(!j.data || !j.data.quote_detail){ flash('This job wasn\'t made from a quote'); return; }
+    let host = $('jrModal'); if(!host){ host = document.createElement('div'); host.id = 'jrModal'; host.className = 'jr-modal'; document.body.appendChild(host); }
+    host.hidden = false; document.body.classList.add('jr-open');
+    host.innerHTML = `<div class="jr-box card"><div class="pf-maphead"><div><p class="hint" style="margin:0">JOB JB-${j.data.job_no}</p><h2 class="vtitle" style="margin:2px 0 0;font-size:1.25rem">Job sheet</h2></div><button class="btn" type="button" data-jrclose>Close</button></div>${sheetHTML(j.data.quote_detail, c.data)}</div>`;
+    host.querySelectorAll('[data-jrclose]').forEach(b=> b.onclick = ()=>{ host.hidden = true; host.innerHTML = ''; document.body.classList.remove('jr-open'); });
+    host.onclick = e=>{ if(e.target===host){ host.hidden = true; host.innerHTML = ''; document.body.classList.remove('jr-open'); } };
+  }
+
   // a new job for a portfolio property: the account page opens next (which resets), so it's held until then
   let pendingProp = null;
   function startForProperty(accId, p){ pendingProp = {acc:accId, p}; }
   function resetAccount(){ acc = {editing:null, prefill:null, bookFor:null}; moving = null; }
 
-  return {onShow, refresh, loadAccount, accountHTML, wireAccount, startFromQuote, startForProperty, resetAccount, kick, report,
+  return {onShow, refresh, loadAccount, accountHTML, wireAccount, startFromQuote, startForProperty, resetAccount, kick, report, showSheet, sheetMats,
     reset:()=>{ loaded = false; cals = []; rounds = []; jobs = []; visits = []; openRound = null; sel.clear(); }};
 })();
 if(typeof ME!=='undefined' && ME && !document.getElementById('view-jobs').hidden) JOBS.onShow();

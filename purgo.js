@@ -282,7 +282,7 @@ function calc(){
 function calcNow(){
   const crew = Math.max(1, Math.round(num('workers')));
   const L = R.labour;
-  const o = {groups:[], tasks:[], rigH:0, setupT:0, crew, cost:{sand:0, chem:0, water:0}, warn:[], notes:[]};
+  const o = {groups:[], tasks:[], rigH:0, setupT:0, crew, cost:{sand:0, chem:0, water:0}, warn:[], notes:[], mats:[]};   // mats: materials and kit the job needs
   const want = (id, def) => {
     const raw = String($(id).value).trim(); const v = raw==='' ? def : Math.max(1, Math.round(+raw)||1);
     if(v>crew) o.warn.push(['w', id==='wTower' ? `The scaffold tower needs ${v} people to put up and take down (PASMA guidance) but the crew is ${crew}.` : `${TASKW[id]} is set to ${v} people but the crew is ${crew}. Planned with ${crew}.`]);
@@ -299,6 +299,7 @@ function calcNow(){
     const litres = area / (c.cover||1);
     const mat = litres * (c.cost||0);
     o.cost.chem += mat;
+    o.mats.push({group:g.name, name:c.name, qty:Math.round(litres*10)/10, unit:'L', cost:round2(mat), use:what});
     const sell = c.sell!=null ? litres*c.sell : mat*(1+(c.markup||0)/100);
     const rate = c.app>0 ? c.app : R.chemApp, hrs = area / rate;
     line(g, `${c.name}: ${what}`, sell + hrs*R.labour, `${litres.toFixed(1)} L over ${area} m² + application ${hrs.toFixed(2)}h (${area} m² at ${rate} m²/hr) × ${gbp(R.labour)}`);
@@ -323,6 +324,7 @@ function calcNow(){
       if(r.sand){
         const bags = Math.ceil(sqm / R.sandCover); const matc = bags*(R.sandBag||0); const sellBag = R.sandBagSell!=null ? R.sandBagSell : (R.sandBag||0)*(1+(R.sandMarkup||0)/100); const sH = sqm/R.sandRate;
         o.cost.sand += matc; wh += sH;
+        o.mats.push({group:g.name, name:'Kiln-dried sand (25 kg bags)', qty:bags, unit:'bags', cost:round2(matc), use:r.name});
         line(g, `${r.name}: kiln sand re-fill`, bags*sellBag + sH*L, `${bags} × 25kg bags at ${gbp(sellBag)} + ${sH.toFixed(1)}h brushing in`);
         if(!s[2]) o.warn.push(['w', `${r.name}: re-sanding is unusual on ${s[0].toLowerCase()}. Check it has sanded joints.`]);
       }
@@ -351,7 +353,7 @@ function calcNow(){
       d += m/(st>=3?R.gutSpeed3:R.gutSpeed);
       o.notes.push('Gutter price covers a camera survey and full clear only. We can make any necessary repairs that we find. However, these will be photographed and quoted for before work is carried out.');
     }
-    const gq = num('gtGuard'); if(gq){ line(g, `Downpipe guards × ${gq}`, gq*R.guard, `${gq} × ${gbp(R.guard)}`); d += gq*0.05; }
+    const gq = num('gtGuard'); if(gq){ line(g, `Downpipe guards × ${gq}`, gq*R.guard, `${gq} × ${gbp(R.guard)}`); d += gq*0.05; o.mats.push({group:g.name, name:'Downpipe guards', qty:gq, unit:'', cost:null, use:''}); }
     const fm = num('gtFas'); if(fm){ line(g, `Fascia & soffit clean (${fm} m)`, fm*R.fascia, `${fm} m × ${gbp(R.fascia)}`); d += fm/R.fasSpeed; }
     const rep = num('gtRep'); if(rep) line(g, `Known repairs${$('gtRepD').value?': '+$('gtRepD').value:''}`, rep, 'Agreed before the visit');
     if($('gtCons').checked){ bill(g,'Working over conservatory / extension', R.cx_gtCons, w); d += R.cx_gtCons; }
@@ -399,6 +401,7 @@ function calcNow(){
     }
     const litres = n*R.waterPerWin*(!own && $('wnSills').checked?1.3:1)*(!own && $('wnFirst').checked?1.5:1);
     o.cost.water += litres*R.waterCost;
+    if(n && litres) o.mats.push({group:g.name, name:'Pure water', qty:Math.round(litres), unit:'L', cost:round2(litres*R.waterCost), use:`${n} windows`});
     if(n){ o.setupT += R.winSetup/60; task('wn', 'Windows', n*R.winMins*(!own && $('wnFirst').checked?1.5:1)/60, w, 3); }
     if(litres > 350) o.warn.push(['w', `About ${Math.round(litres)} L of pure water needed, more than one 350 L tank. Plan a refill at Spotless.`]);
     if(st>=4) o.warn.push(['b','The 30 ft pole reaches 3 storeys. Windows above that need other access.']);
@@ -438,6 +441,7 @@ function calcNow(){
         hide(bill(g, `Scaffold tower erect & dismantle (${pos} position${pos>1?'s':''})`, eH+dH, wt), rls, 'scaffold tower');
         const days = Math.ceil((R.roofSetup + t + eH + dH) / R.dayHours);
         hide(line(g, `Scaffold tower use (${days} day${days>1?'s':''})`, days*R.towerDay, `${days} × ${gbp(R.towerDay)}`), rls, 'scaffold tower');
+        o.mats.push({group:g.name, name:'Scaffold tower', qty:days, unit:days>1?'days':'day', cost:null, use:`${pos} position${pos>1?'s':''}`});
         task('te', 'Tower erect', eH, wt, 2);
         task('rf', 'Roof cleaning', t, w, 3, ['te']);
         task('td', 'Tower dismantle', dH, wt, 4, ['rf']);
@@ -578,6 +582,14 @@ function calcNow(){
   c.push(['Other job costs', num('otherCost'), '']);
   o.costs = c.filter(x=>x[1]>0.005);
   o.costTotal = o.costs.reduce((s,x)=>s+x[1],0);
+  // what each service costs on its own (its labour, materials and petrol), so a job made from part of a quote gets its own
+  // costs; set-up, travel, idle time and the van are shared between the jobs (supabase/job-from-quote.sql)
+  const gname = id => ({pw:'Pressure washing', gt:'Gutters', rf:'Roof cleaning', te:'Roof cleaning', td:'Roof cleaning'})[id] || (id==='wn' ? (o.groups.find(g=>/^Windows/.test(g.name))||{}).name : null);
+  o.byGroup = {};
+  o.tasks.forEach(t=>{ const n = gname(t.id); if(n) o.byGroup[n] = (o.byGroup[n]||0) + t.dur*t.w*P; });
+  o.mats.forEach(m=>{ if(m.cost) o.byGroup[m.group] = (o.byGroup[m.group]||0) + m.cost; });
+  if(o.rigH>0) o.byGroup['Pressure washing'] = (o.byGroup['Pressure washing']||0) + o.rigH*R.rigLph*petrol;
+  Object.keys(o.byGroup).forEach(k=> o.byGroup[k] = round2(o.byGroup[k]));
   o.profit = sub - o.costTotal;
   o.margin = sub>0 ? o.profit/sub*100 : 0;
   o.jobHours = o.hours + o.travelH*2;
@@ -1542,7 +1554,7 @@ function buildRecord(o, ref){
   const rec = {ref, customer:$('cust').value.trim(), address:line, postcode:pc, phone:$('phone').value.trim(), email:$('email').value.trim(), job_type:ctype,
     sub:round2(o.sub), vat:round2(o.vat), total:round2(o.total),
     lines:o.groups.filter(g=>g.lines.length).map(g=>({name:g.name, lines:g.lines.map(l=>({label:l.label, amt:round2(l.amt)}))})),
-    options:quoteOptions(o), state:snapshot(), created_by_name:ME.name};
+    options:quoteOptions(o), state:snapshot(), worksheet:worksheet(o), created_by_name:ME.name};
   if(quoteAccount) rec.account_id = quoteAccount;
   rec.portfolio_site_id = quoteSite || null;
   const addr = {key:slug(normPc(pc)+'-'+line), line, postcode:pc, customer:rec.customer, phone:rec.phone, email:rec.email, notes:$('jobNotes').value.trim(), lat:loc?loc.lat:null, lng:loc?loc.lng:null, last_quoted:now};
@@ -1550,7 +1562,22 @@ function buildRecord(o, ref){
   const costs = ROLE==='admin' ? costRecord(o) : null;
   return {rec, addr, costs};
 }
-function costRecord(o){ return {cost_total:round2(o.costTotal), profit:round2(o.profit), margin:Math.round(o.margin*10)/10, costs:{lines:o.costs.map(([l,v,d])=>({label:l, amt:round2(v), detail:d})), diesel:num('diesel'), petrol:num('petrol'), crew:o.crew, hours:Math.round(o.hours*100)/100}, computed_at:new Date().toISOString()}; }
+// the job sheet saved with every quote and carried onto jobs made from it: the work line by line (with how each price was
+// worked out), what was measured, time and crew, materials and kit, method notes and job notes. Costs stay admin-only (quote_costs).
+function worksheet(o){
+  const v = id => { const e = $(id); return e ? (e.type==='checkbox' ? e.checked : e.value) : null; }, on = id => !!v('on-'+id);
+  const inputs = {};
+  if(on('wn')) inputs.windows = {count:+v('wnCount')||0, type:v('wnType'), storeys:v('wnSt'), sills:v('wnSills'), first_clean:v('wnFirst'), how_often_weeks:+v('wnFreq')||null};
+  if(on('gt')) inputs.gutters = {metres:+v('gtM')||0, storeys:v('gtSt'), guards:+v('gtGuard')||0, fascia_m:+v('gtFas')||0, conservatory:v('gtCons'), heavy:v('gtHeavy'), repairs:v('gtRepD')||''};
+  if(on('rf')) inputs.roof = {storeys:v('rfSt'), moss:v('rfMoss'), tower:v('rfTw'), positions:+v('rfPos')||0, sections:rfRows.map(r=>({name:r.name, sqm:+r.sqm||0, pitch:RF_PITCH[r.pitch]||r.pitch, cover:RF_COVER[r.cover]||r.cover, method:RF_METHOD[r.method]||r.method}))};
+  if(on('pw')) inputs.pressure = pwRows.filter(r=>+r.sqm>0).map(r=>({name:r.name, surface:(SURF[r.surf]||[r.surf])[0], sqm:+r.sqm||0, soiling:r.soil, sand:!!r.sand, chemicals:(r.chems||[]).map(id=>(R.chems.find(c=>c.id===id)||{}).name||id)}));
+  return {v:1, made:new Date().toISOString(), crew:o.crew, onsite_h:Math.round(o.hours*100)/100, travel_h:Math.round(o.travelH*2*100)/100,
+    tasks:o.tasks.map(t=>({label:t.label, hours:Math.round(t.dur*100)/100, workers:t.w})),
+    groups:o.groups.filter(g=>g.lines.length).map(g=>({name:g.name, lines:g.lines.map(l=>({label:l.label, amt:round2(l.amt), detail:l.detail||'', hidden:!!l.fold, discount:!!l.disc}))})),
+    materials:o.mats.map(m=>Object.assign({}, m)), inputs, method:o.notes.slice(), warnings:o.warn.map(w=>w[1]), job_notes:($('jobNotes')||{}).value||'',
+    sub:round2(o.sub), vat:round2(o.vat), total:round2(o.total)};
+}
+function costRecord(o){ return {cost_total:round2(o.costTotal), profit:round2(o.profit), margin:Math.round(o.margin*10)/10, costs:{lines:o.costs.map(([l,v,d])=>({label:l, amt:round2(v), detail:d})), by_group:o.byGroup||{}, diesel:num('diesel'), petrol:num('petrol'), crew:o.crew, hours:Math.round(o.hours*100)/100}, computed_at:new Date().toISOString()}; }
 async function pushQuote(rec, addr, costs){
   const {data, error} = await sb.from('quotes').upsert(rec, {onConflict:'ref'}).select('id,quote_no,account_id').single();
   if(error) throw error;
