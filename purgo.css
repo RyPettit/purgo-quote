@@ -829,3 +829,7 @@ body.jr-open{overflow:hidden}
 .pd-ed .pd-row .rm{align-self:end}
 .pd-ed .f .ck{display:inline-flex;margin-right:12px}
 .ac-pd{padding:10px 0 14px;border-bottom:1px solid var(--line)}
+.jb-sheet .jb-sheet-l div{margin:2px 0;font-size:.9rem}
+.jb-tbl{width:100%;border-collapse:collapse;font-size:.88rem}.jb-tbl td{padding:4px 6px;border-bottom:1px solid var(--line);vertical-align:top}.jb-tbl td.r{text-align:right;white-space:nowrap}
+.jb-tbl td small{display:block;color:var(--muted);font-size:.78rem}.jb-tbl tr.jb-g td{font-weight:700;background:var(--soft)}
+.jb-carry summary{cursor:pointer;font-weight:600;font-size:.9rem;padding:6px 0}

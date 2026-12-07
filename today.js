@@ -41,7 +41,7 @@ const TODAY = (()=>{
     loading = true; render();
     try{
       await loadCals();
-      let q = sb.from('visits').select('id,date,start_time,duration_min,status,price,surcharge,notes,skip_reason,done_at,done_by_name,calendar_id,account_id,job_id,accounts(name,phone,kind),jobs(title,service,line,postcode,notes,frequency_weeks,monthly)')
+      let q = sb.from('visits').select('id,date,start_time,duration_min,status,price,surcharge,notes,skip_reason,done_at,done_by_name,calendar_id,account_id,job_id,accounts(name,phone,kind),jobs(title,service,line,postcode,notes,quote_detail,frequency_weeks,monthly)')
         .eq('date', date).in('status', ['booked','done','skipped']).order('start_time', {nullsFirst:false}).order('created_at');
       if(who) q = q.eq('calendar_id', who);
       const {data, error} = await q;
@@ -166,6 +166,7 @@ const TODAY = (()=>{
         <div class="td-line">${v.start_time ? `<b>${v.start_time.slice(0,5)}</b> · ` : ''}${esc(SVC[j.service] || j.title || 'Visit')}${v.duration_min ? ` · ${v.duration_min} min` : ''}</div>
         <div class="td-addr">${esc(addr(v) || 'No address on the job')}</div>
         ${j.notes ? `<div class="td-note"><b>Notes:</b> ${esc(j.notes)}</div>` : ''}
+        ${typeof JOBS!=='undefined' && JOBS.sheetMats && JOBS.sheetMats(j.quote_detail) ? `<div class="td-note"><b>Take:</b> ${esc(JOBS.sheetMats(j.quote_detail))} <a href="#" data-sheet="${v.job_id}">Job sheet</a></div>` : ''}
         ${v.notes ? `<div class="td-note"><b>Today:</b> ${esc(v.notes)}</div>` : ''}
         ${state}
       </div></div>
@@ -214,6 +215,7 @@ const TODAY = (()=>{
       if(q('[data-skip]')) q('[data-skip]').onclick = () => skipDialog(v);
       q('[data-note]').onclick = () => { openNote = openNote === v.id ? null : v.id; render(); const t = root().querySelector('.td-noteform textarea'); if(t) t.focus(); };
       if(q('[data-notecancel]')) q('[data-notecancel]').onclick = () => { openNote = null; render(); };
+      if(q('[data-sheet]')) q('[data-sheet]').onclick = e => { e.preventDefault(); JOBS.showSheet(v.job_id); };
       if(q('[data-notesave]')) q('[data-notesave]').onclick = () => { const t = q('.td-noteform textarea').value.trim(); openNote = null; change(v, {notes:t || null}, 'Note saved'); };
       const f = q('[data-photo]'); if(f) f.onchange = () => { if(f.files.length) addPhotos(v, f.dataset.photo, [...f.files]); };
     });
