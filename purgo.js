@@ -1234,6 +1234,7 @@ const isNetErr = e => !navigator.onLine || /fetch|network|Failed to fetch|Load f
 
 function syncEditing(){
   const b = $('saveCopy'); if(b) b.hidden = !editing;
+  const mj = $('q2jobBtn'); if(mj) mj.hidden = !editing;
   const s = $('saveQ'); if(s) s.textContent = editing ? 'Update quote' : 'Save quote';
   if(typeof WEBSITE!=='undefined') WEBSITE.showForQuote(editing && editing.id);
 }
@@ -1603,6 +1604,7 @@ async function refreshCustomerCopy(id){
 }
 $('saveQ').onclick = ()=> saveQuote(false);
 $('saveCopy').onclick = ()=> saveQuote(true);
+$('q2jobBtn').onclick = ()=>{ if(editing && editing.id) quoteToJob(editing.id); };
 
 /* ---------- saved quotes list ---------- */
 let quotesLoaded = false;
@@ -1637,7 +1639,7 @@ function renderQuoteList(){
     const prof = ROLE==='admin' ? (qc ? `<small style="display:block;color:var(--muted);font-size:.72rem">${gbp(qc.profit)} · ${qc.margin}%</small>` : `<small style="display:block;color:var(--muted);font-size:.72rem">open for profit</small>`) : '';
     const status = x.queued ? '<span class="pill queued">Waiting</span>' :
       `<select data-status="${x.id}" aria-label="Status">${['draft','sent','accepted','declined'].map(s=>`<option value="${s}" ${s===x.status?'selected':''}>${s[0].toUpperCase()+s.slice(1)}</option>`).join('')}</select>`;
-    return `<div class="qitem"><div class="m"><b>${esc(x.customer||x.address||x.ref)}</b>${!x.queued && typeof WEBSITE!=='undefined' ? WEBSITE.tag(x.id) : ''}<small>${esc(x.address||'')}${x.postcode?' · '+esc(x.postcode):''}</small>${quoteExpLine(x)}${x.status==='sent' && x.follow_up_at ? `<small class="fu-next">${new Date(x.follow_up_at)<=new Date() ? 'Follow-up due' : 'Follow up '+fmtDay(x.follow_up_at)}${x.follow_up_count?` · followed up ${x.follow_up_count}×`:''}</small>` : ''}${x.status==='accepted' && acceptedNames(x) ? `<small class="fu-next ok">Accepted only: ${esc(acceptedNames(x).join(', '))} · ${gbp(x.accepted_total)}${x.accepted_name?' (online, '+esc(x.accepted_name)+')':''}</small>` : x.accepted_name ? `<small class="fu-next ok">Accepted online by ${esc(x.accepted_name)}</small>` : x.viewed_at && x.status==='sent' ? `<small class="fu-next">Customer opened it ${+x.view_count>1 ? `${x.view_count} times · last ${fmtDay(x.last_viewed_at||x.viewed_at)}` : fmtDay(x.viewed_at)}</small>` : ''}<small>${x.quote_no ? noLabel(x.quote_no) : 'Number given on upload'} · ${x.created_at?new Date(x.created_at).toLocaleDateString('en-GB'):''} · ${esc(x.created_by_name||'')}</small></div>${status}<div class="v">${gbp(x.total||0)}${prof}</div><div class="qacts">${!x.queued && (x.status==='sent'||x.status==='accepted') && optionsOf(x).sections.length>1 ? `<button class="btn sm" type="button" data-accwork="${x.id}">${x.status==='accepted'?'Accepted work':'Part accept'}</button>` : ''}<button class="btn sm" type="button" ${x.queued?`data-openq-local="${esc(x.ref)}"`:`data-openq="${x.id}"`}>Open</button>${x.queued ? `<button class="btn sm del" type="button" data-delq-local="${esc(x.ref)}">Delete</button>` : (ROLE==='admin' ? `<button class="btn sm del" type="button" data-delq="${x.id}">Delete</button>` : '')}</div></div>`;
+    return `<div class="qitem"><div class="m"><b>${esc(x.customer||x.address||x.ref)}</b>${!x.queued && typeof WEBSITE!=='undefined' ? WEBSITE.tag(x.id) : ''}<small>${esc(x.address||'')}${x.postcode?' · '+esc(x.postcode):''}</small>${quoteExpLine(x)}${x.status==='sent' && x.follow_up_at ? `<small class="fu-next">${new Date(x.follow_up_at)<=new Date() ? 'Follow-up due' : 'Follow up '+fmtDay(x.follow_up_at)}${x.follow_up_count?` · followed up ${x.follow_up_count}×`:''}</small>` : ''}${x.status==='accepted' && acceptedNames(x) ? `<small class="fu-next ok">Accepted only: ${esc(acceptedNames(x).join(', '))} · ${gbp(x.accepted_total)}${x.accepted_name?' (online, '+esc(x.accepted_name)+')':''}</small>` : x.accepted_name ? `<small class="fu-next ok">Accepted online by ${esc(x.accepted_name)}</small>` : x.viewed_at && x.status==='sent' ? `<small class="fu-next">Customer opened it ${+x.view_count>1 ? `${x.view_count} times · last ${fmtDay(x.last_viewed_at||x.viewed_at)}` : fmtDay(x.viewed_at)}</small>` : ''}<small>${x.quote_no ? noLabel(x.quote_no) : 'Number given on upload'} · ${x.created_at?new Date(x.created_at).toLocaleDateString('en-GB'):''} · ${esc(x.created_by_name||'')}</small></div>${status}<div class="v">${gbp(x.total||0)}${prof}</div><div class="qacts">${!x.queued && x.status!=='declined' ? `<button class="btn sm ${x.status==='accepted'?'pri':''}" type="button" data-q2job="${x.id}">Make job</button>` : ''}${!x.queued && (x.status==='sent'||x.status==='accepted') && optionsOf(x).sections.length>1 ? `<button class="btn sm" type="button" data-accwork="${x.id}">${x.status==='accepted'?'Accepted work':'Part accept'}</button>` : ''}<button class="btn sm" type="button" ${x.queued?`data-openq-local="${esc(x.ref)}"`:`data-openq="${x.id}"`}>Open</button>${x.queued ? `<button class="btn sm del" type="button" data-delq-local="${esc(x.ref)}">Delete</button>` : (ROLE==='admin' ? `<button class="btn sm del" type="button" data-delq="${x.id}">Delete</button>` : '')}</div></div>`;
   }).join('') : `<p class="hint">${quotesLoading && !quotes.length ? 'Loading saved quotes…' : quotes.length ? 'No quotes match the search or filters above.' : quotesErr ? '' : 'No saved quotes yet. Quotes appear here once someone saves one.'}</p>`;
   if(quotesErr) $('qList').insertAdjacentHTML('afterbegin', `<p class="note w">${esc(quotesErr)} <button class="btn sm" type="button" onclick="loadQuotes()">Try again</button></p>`);
 }
@@ -1674,6 +1676,22 @@ document.addEventListener('change', async e=>{
   if(e.target.value==='accepted' && q && optionsOf(q).sections.length>1){ if(!(await setAcceptedWork(q))) renderQuoteList(); return; }
   await setQuoteStatus(id, e.target.value);
 });
+// make a quote into a job (Quotes list, or the open quote): accepted if it wasn't already, then the account's job form
+async function quoteToJob(id){
+  if(typeof ACCOUNTS==='undefined' || !ACCOUNTS.makeJob){ flash('Open the customer\'s account to make the job'); return; }
+  const {data:q, error} = await sb.from('quotes').select('id,status,account_id,lines,options,job_type,total,sub,vat,accepted_sections,accepted_total').eq('id', id).maybeSingle();
+  if(error || !q){ flash('Save the quote first'); return; }
+  if(q.status==='declined'){ flash('This quote was declined – set it back to Sent or Accepted first'); return; }
+  if(!q.account_id){ flash('This quote isn\'t linked to a customer account yet – open it and pick the account first'); return; }
+  if(q.status!=='accepted'){
+    if(!confirmInline('q2j'+id, 'Press Make job again to mark this quote as accepted and make a job from it')) return;
+    const ok = optionsOf(q).sections.length>1 ? await setAcceptedWork(q) : await setQuoteStatus(id, 'accepted', true);
+    if(!ok) return;
+  }
+  try{ sessionStorage.setItem('acTab', JSON.stringify({id:q.account_id, tab:'jobs'})); }catch(e){}
+  ACCOUNTS.makeJob(id, q.account_id);
+}
+document.addEventListener('click', e=>{ const b = e.target.closest('[data-q2job]'); if(b){ e.preventDefault(); quoteToJob(b.dataset.q2job); } });
 document.addEventListener('click', async e=>{
   const b = e.target.closest('[data-accwork]'); if(!b) return;
   const q = quotes.find(x=>x.id===b.dataset.accwork); if(q) await setAcceptedWork(q);
