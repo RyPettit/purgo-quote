@@ -99,14 +99,14 @@ const addMonths = (d: string, m: number) => { const x = new Date(d + "T12:00:00Z
 type Acc = { id: string; name: string; kind: string; email: string | null; phone: string | null; no_reminders: boolean; remind_by: string | null };
 
 // send one message to a customer by email and/or text, as their account says; true if anything went
-async function reach(db: Db, biz: Business, a: Acc, key: string, vars: Record<string, string>, label: string, meta: Record<string, unknown>) {
+async function reach(db: Db, biz: Business, a: Acc, key: string, vars: Record<string, string>, label: string, meta: Record<string, unknown>, noSms = false, edit: (t: string) => string = (t) => t) {
   const how = a.no_reminders ? "none" : (a.remind_by || "email");
   const to = cleanEmails(a.email || ""), mob = ukMobile(a.phone);
   const te = (how === "email" || how === "both") && to.length ? await getTemplate(db, key) : null;
-  const ts = (how === "sms" || how === "both") && mob && smsConfigured() ? await getTemplate(db, key + "_sms") : null;
+  const ts = !noSms && (how === "sms" || how === "both") && mob && smsConfigured() ? await getTemplate(db, key + "_sms") : null;
   const channels: string[] = [];
   if (te && te.enabled) {
-    const subject = fill(te.subject || label, vars), body = fill(te.body, vars);
+    const subject = fill(te.subject || label, vars), body = edit(fill(te.body, vars));
     try {
       const s = await send(db, to, subject, body);
       await db.from("account_comms").insert({ account_id: a.id, kind: "email", direction: "out", subject, body: body.slice(0, 6000), from_addr: s.from, to_addr: to.join(", "),
@@ -115,7 +115,7 @@ async function reach(db: Db, biz: Business, a: Acc, key: string, vars: Record<st
     } catch (e) { console.error(label, "email", a.id, (e as Error).message); }
   }
   if (ts && ts.enabled) {
-    const text = fill(ts.body, vars);
+    const text = edit(fill(ts.body, vars));
     try {
       const r = await sendSms(mob, text, biz.sms_sender || biz.trading_name);
       await db.from("account_comms").insert({ account_id: a.id, kind: "sms", direction: "out", subject: label + " (text)", body: text, to_addr: "+" + mob,
@@ -220,7 +220,8 @@ async function winBacks(db: Db, M: any, biz: Business, H: Awaited<ReturnType<typ
 }
 
 /* ---------- event messages: booking confirmation / welcome, skipped visit, payment received, invoice by text ----------
-   Each is sent once, on the 10-minute run after the thing happens, between 8am and 8pm (anything later waits for the morning).
+   Each is sent once, on the 10-minute run after the thing happens, between 8am and 8pm (anything later waits for the morning);
+   booking confirmations go 7am to 11pm, so evening bookings are confirmed straight away.
    Bookings, skips and payments from before this was switched on were marked as done in auto-messages.sql. */
 const DEV = () => !/iixqkqkmdholetujuqin/.test(Deno.env.get("SUPABASE_URL") || "");
 const invLabel = (n: number) => `${DEV() ? "DEV-" : ""}INV-${n}`;
@@ -228,20 +229,26 @@ const r2 = (n: number) => Math.round((+n || 0) * 100) / 100;
 const gbp = (n: number) => "£" + r2(n).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const isRegular = (j: any) => !!(j && (j.frequency_weeks || j.monthly || j.round_id));
 const visitLine = (v: any) => { const j = v.jobs || {}; return `• ${SVC[j.service] || j.title || "Your visit"}${j.line ? ` at ${j.line}` : ""}, ${longDate(v.date)}${v.start_time ? `, around ${hm(v.start_time)}` : ""}`; };
+const ukNowMin = () => new Date().getUTCMinutes();   // UK minutes are the same as UTC's
 const andList = (a: string[]) => a.length > 1 ? a.slice(0, -1).join(", ") + " and " + a[a.length - 1] : (a[0] || "");
 
-async function bookingConfirmations(db: Db, biz: Business) {
-  const today = ukNow().day, tomorrow = ukNow(1).day;
+// Sent as soon as the work is booked (the next 10-minute run), 7am to 11pm – evenings included. Texts only 8am to 9pm:
+// outside that, a customer who gets both has the email now, and a text-only customer gets theirs at 8am.
+// Short-notice work (today or tomorrow) is confirmed too, and then doesn't get the day-before reminder as well.
+async function bookingConfirmations(db: Db, biz: Business, quiet: boolean) {
+  const now = ukNow(), today = now.day, tomorrow = ukNow(1).day, nowHm = String(now.hour).padStart(2, "0") + ":" + String(ukNowMin()).padStart(2, "0");
   const { data: vs, error } = await db.from("visits")
     .select("id,date,start_time,confirmed_for,account_id,job_id,jobs(title,service,line,postcode,frequency_weeks,monthly,round_id)")
-    .eq("status", "booked").gt("date", today).order("date").limit(3000);
+    .eq("status", "booked").gte("date", today).order("date").limit(3000);
   if (error) throw error;
   const todo = (vs || []).filter(v => v.confirmed_for !== v.date);
   const mark = (v: any) => db.from("visits").update({ confirmed_for: v.date }).eq("id", v.id);
   const byAcc = new Map<string, any[]>();
   for (const v of todo) {
     const j: any = v.jobs || {};
-    if (!v.account_id || v.date <= tomorrow) { await mark(v); continue; }            // tomorrow's work gets the day-before reminder instead
+    if (!v.account_id) { await mark(v); continue; }
+    // same-day work: only worth confirming if it hasn't started (no time given: only in the morning)
+    if (v.date === today && (v.start_time ? hm(v.start_time) <= nowHm : now.hour >= 12)) { await mark(v); continue; }
     if (isRegular(j)) {
       if (v.confirmed_for) { await mark(v); continue; }                            // regular work moving with its round: no message
       const { data: other } = await db.from("visits").select("id").eq("job_id", v.job_id).neq("id", v.id).or("status.eq.done,confirmed_for.not.is.null").limit(1);
@@ -253,6 +260,7 @@ async function bookingConfirmations(db: Db, biz: Business) {
   for (const [accId, list] of byAcc) {
     const a: any = (await db.from("accounts").select(ACC + ",welcomed_at").eq("id", accId).maybeSingle()).data;
     if (!a) { for (const v of list) await mark(v); continue; }
+    if (quiet && !a.no_reminders && a.remind_by === "sms") continue;               // texts only: wait for 8am
     let key = "booking_confirmation";
     if (!(a as any).welcomed_at) {
       const { data: done } = await db.from("visits").select("id").eq("account_id", accId).eq("status", "done").limit(1);
@@ -264,9 +272,18 @@ async function bookingConfirmations(db: Db, biz: Business) {
     const first = list[0], j0 = first.jobs || {};
     const vars = { ...businessVars(biz), first_name: await greetName(db, a), customer_name: a.name, date: longDate(first.date), time: timeText(first.start_time),
       service: andList(svcs).toLowerCase(), address: j0.line || j0.postcode || "", visit_list: list.map(visitLine).join("\n") };
-    const ch = await reach(db, biz, a as Acc, key, vars, key === "welcome" ? "Welcome" : "Booking confirmation", { auto: key, visits: list.map(v => v.id) });
+    // short notice: there won't be a day-before reminder, so don't promise one
+    const allSoon = list.every(v => v.date <= tomorrow);
+    const edit = (t: string) => !allSoon ? t : t.replace(/^[ \t]*[•\-*][ \t]*We['’]ll (send you a reminder|text you) the day before\.?[ \t]*\r?\n/gim, "")
+      .replace(/[ \t]*We['’]ll (send you a reminder|text) the day before\.?/gi, "").replace(/[ \t]+\n/g, "\n").replace(/  +/g, " ").trim();
+    const ch = await reach(db, biz, a as Acc, key, vars, key === "welcome" ? "Welcome" : "Booking confirmation", { auto: key, visits: list.map(v => v.id) }, quiet, edit);
     for (const v of list) await mark(v);
-    if (ch) sent++;
+    if (ch) {
+      sent++;
+      // they've just been told about today's or tomorrow's work: no day-before reminder on top
+      const soon = list.filter(v => v.date <= tomorrow).map(v => v.id);
+      if (soon.length) await db.from("visits").update({ reminder_sent_at: new Date().toISOString() }).in("id", soon);
+    }
   }
   return sent;
 }
@@ -352,10 +369,13 @@ async function invoiceTexts(db: Db, biz: Business) {
 
 async function eventMessages(db: Db) {
   const now = ukNow();
-  if (now.hour < 8 || now.hour >= 20) return { why: "outside 8am to 8pm" };
+  if (now.hour < 7 || now.hour >= 23) return { why: "outside 7am to 11pm" };
   if (!(await getConn(db))) return { why: "email not connected" };   // wait until it is, rather than marking things as sent
   const biz = await getBusiness(db), out: Record<string, unknown> = {};
-  for (const [k, f] of [["bookings", bookingConfirmations], ["skips", skipNotices], ["payments", paymentThanks], ["invoiceTexts", invoiceTexts]] as const) {
+  // booking confirmations go as soon as the work is booked, evenings included
+  try { out.bookings = await bookingConfirmations(db, biz, now.hour < 8 || now.hour >= 21); } catch (e) { console.error("bookings", (e as Error).message); out.bookingsError = (e as Error).message; }
+  if (now.hour < 8 || now.hour >= 20) return { ...out, why: "other messages wait for 8am to 8pm" };
+  for (const [k, f] of [["skips", skipNotices], ["payments", paymentThanks], ["invoiceTexts", invoiceTexts]] as const) {
     try { out[k] = await f(db, biz); } catch (e) { console.error(k, (e as Error).message); out[k + "Error"] = (e as Error).message; }
   }
   return out;
@@ -427,8 +447,10 @@ Deno.serve(async (req) => {
       const { data: c } = await db.from("accounting_connection").select("cron_key").eq("id", 1).maybeSingle();
       const key = req.headers.get("x-purgo-key");
       if (!(c?.cron_key && key && key === c.cron_key) && !(await who(db, req))) return reply({ error: "Not allowed" }, 401);
-      const out: Record<string, unknown> = { visits: await visitReminders(db) };
+      // booking confirmations first: a short-notice booking that's confirmed doesn't get the day-before reminder as well
+      const out: Record<string, unknown> = {};
       try { out.events = await eventMessages(db); } catch (e) { console.error("events", (e as Error).message); out.eventsError = (e as Error).message; }
+      out.visits = await visitReminders(db);
       try {
         const { data: M } = await db.from("marketing_settings").select("*").eq("id", 1).maybeSingle();
         if (M && (M.review_on || M.repeat_on || M.winback_on)) {
