@@ -37,10 +37,12 @@ end $$;
 drop trigger if exists jobs_quote_detail on public.jobs;
 create trigger jobs_quote_detail before insert or update of quote_id on public.jobs for each row execute function public.job_quote_detail();
 
--- the job's estimated costs: the quote's, in proportion when the job is only part of the quote
+-- the job's estimated cost and profit per visit. A job for part of a quote gets that work's own labour, materials and
+-- petrol (costs.by_group, saved with quotes from now on) plus its share of set-up, travel and the van; older quotes are
+-- split in proportion to price. Profit is on the price before VAT.
 create or replace function public.job_costs_from_quote(p_job uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare jb jobs; q quotes; qc quote_costs; sh numeric;
+declare jb jobs; q quotes; qc quote_costs; sh numeric; cost numeric; part numeric; allg numeric; rev numeric; vr numeric;
 begin
   select * into jb from jobs where id = p_job;
   if jb.id is null or jb.quote_id is null then return; end if;
@@ -49,8 +51,18 @@ begin
   if qc.quote_id is null then return; end if;
   sh := case when jb.quote_sections is null or coalesce(q.total, 0) <= 0 then 1
              else least(1, greatest(0, (coalesce(jb.price, 0) + coalesce(jb.first_surcharge, 0)) / q.total)) end;
+  if jb.quote_sections is not null and jsonb_typeof(qc.costs->'by_group') = 'object' then
+    select coalesce(sum(e.value::numeric), 0) into allg from jsonb_each_text(qc.costs->'by_group') e;
+    select coalesce(sum(e.value::numeric), 0) into part from jsonb_each_text(qc.costs->'by_group') e
+      where exists (select 1 from unnest(jb.quote_sections) n where n = e.key or n like e.key || '%' or e.key like n || '%');
+    cost := part + greatest(0, coalesce(qc.cost_total, 0) - allg) * sh;
+  else
+    cost := coalesce(qc.cost_total, 0) * sh;
+  end if;
+  vr := case when coalesce(q.sub, 0) > 0 then coalesce(q.vat, 0) / q.sub else 0 end;
+  rev := case when jb.quote_sections is null then coalesce(q.sub, 0) else (coalesce(jb.price, 0) + coalesce(jb.first_surcharge, 0)) / (1 + vr) end;
   insert into job_costs (job_id, quote_id, share, cost_total, profit, margin, costs, computed_at)
-  values (jb.id, jb.quote_id, round(sh, 4), round(qc.cost_total * sh, 2), round(qc.profit * sh, 2), qc.margin, qc.costs, now())
+  values (jb.id, jb.quote_id, round(sh, 4), round(cost, 2), round(rev - cost, 2), case when rev > 0 then round((rev - cost) / rev * 100, 1) end, qc.costs, now())
   on conflict (job_id) do update set quote_id = excluded.quote_id, share = excluded.share, cost_total = excluded.cost_total,
     profit = excluded.profit, margin = excluded.margin, costs = excluded.costs, computed_at = now();
 end $$;

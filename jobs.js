@@ -881,7 +881,9 @@ const JOBS = (()=>{
       ${qd.job_notes ? `<h4 class="pf-h4">Job notes</h4><div class="jb-sheet-l"><div>${esc(qd.job_notes)}</div></div>` : ''}
       ${costs ? `<h4 class="pf-h4">Estimated cost &amp; profit per visit <small class="hint">admin only</small></h4><div class="jb-sheet-l">
         <div>Cost <b>${gbp(+costs.cost_total||0)}</b> · profit <b>${gbp(+costs.profit||0)}</b> · margin ${(+costs.margin||0).toFixed(1)}%${+costs.share<1?` <small class="hint">(${Math.round(costs.share*100)}% of the quote)</small>`:''}</div>
-        ${((costs.costs||{}).lines||[]).map(l=>`<div><small>${esc(l.label)}: ${gbp((+l.amt||0)*(+costs.share||1))}${l.detail?' · '+esc(l.detail):''}</small></div>`).join('')}</div>` : ''}
+        ${+costs.share<1 && costs.costs && costs.costs.by_group ? (()=>{ const bg = costs.costs.by_group, mine = Object.entries(bg).filter(([k])=>(qd.sections||[]).some(n=>n===k||n.startsWith(k)||k.startsWith(n))), all = Object.values(bg).reduce((t,v)=>t+(+v||0),0), shared = Math.max(0, (+((costs.costs.lines||[]).reduce((t,l)=>t+(+l.amt||0),0)))-all);
+            return mine.map(([k,v])=>`<div><small>${esc(k)}: labour, materials and fuel ${gbp(+v||0)}</small></div>`).join('') + `<div><small>Share of set-up, travel and van: ${gbp(shared*(+costs.share||0))}</small></div>`; })()
+          : ((costs.costs||{}).lines||[]).map(l=>`<div><small>${esc(l.label)}: ${gbp((+l.amt||0)*(+costs.share||1))}${l.detail?' · '+esc(l.detail):''}</small></div>`).join('')}</div>` : ''}
     </div>`;
   }
   const fmtHrs = h => { const m = Math.round((+h||0)*60); return m>=60 ? `${Math.floor(m/60)}h${m%60?' '+(m%60)+'m':''}` : `${m} min`; };

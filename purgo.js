@@ -582,6 +582,14 @@ function calcNow(){
   c.push(['Other job costs', num('otherCost'), '']);
   o.costs = c.filter(x=>x[1]>0.005);
   o.costTotal = o.costs.reduce((s,x)=>s+x[1],0);
+  // what each service costs on its own (its labour, materials and petrol), so a job made from part of a quote gets its own
+  // costs; set-up, travel, idle time and the van are shared between the jobs (supabase/job-from-quote.sql)
+  const gname = id => ({pw:'Pressure washing', gt:'Gutters', rf:'Roof cleaning', te:'Roof cleaning', td:'Roof cleaning'})[id] || (id==='wn' ? (o.groups.find(g=>/^Windows/.test(g.name))||{}).name : null);
+  o.byGroup = {};
+  o.tasks.forEach(t=>{ const n = gname(t.id); if(n) o.byGroup[n] = (o.byGroup[n]||0) + t.dur*t.w*P; });
+  o.mats.forEach(m=>{ if(m.cost) o.byGroup[m.group] = (o.byGroup[m.group]||0) + m.cost; });
+  if(o.rigH>0) o.byGroup['Pressure washing'] = (o.byGroup['Pressure washing']||0) + o.rigH*R.rigLph*petrol;
+  Object.keys(o.byGroup).forEach(k=> o.byGroup[k] = round2(o.byGroup[k]));
   o.profit = sub - o.costTotal;
   o.margin = sub>0 ? o.profit/sub*100 : 0;
   o.jobHours = o.hours + o.travelH*2;
@@ -1569,7 +1577,7 @@ function worksheet(o){
     materials:o.mats.map(m=>Object.assign({}, m)), inputs, method:o.notes.slice(), warnings:o.warn.map(w=>w[1]), job_notes:($('jobNotes')||{}).value||'',
     sub:round2(o.sub), vat:round2(o.vat), total:round2(o.total)};
 }
-function costRecord(o){ return {cost_total:round2(o.costTotal), profit:round2(o.profit), margin:Math.round(o.margin*10)/10, costs:{lines:o.costs.map(([l,v,d])=>({label:l, amt:round2(v), detail:d})), diesel:num('diesel'), petrol:num('petrol'), crew:o.crew, hours:Math.round(o.hours*100)/100}, computed_at:new Date().toISOString()}; }
+function costRecord(o){ return {cost_total:round2(o.costTotal), profit:round2(o.profit), margin:Math.round(o.margin*10)/10, costs:{lines:o.costs.map(([l,v,d])=>({label:l, amt:round2(v), detail:d})), by_group:o.byGroup||{}, diesel:num('diesel'), petrol:num('petrol'), crew:o.crew, hours:Math.round(o.hours*100)/100}, computed_at:new Date().toISOString()}; }
 async function pushQuote(rec, addr, costs){
   const {data, error} = await sb.from('quotes').upsert(rec, {onConflict:'ref'}).select('id,quote_no,account_id').single();
   if(error) throw error;
