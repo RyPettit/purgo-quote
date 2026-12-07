@@ -1234,7 +1234,15 @@ const isNetErr = e => !navigator.onLine || /fetch|network|Failed to fetch|Load f
 
 function syncEditing(){
   const b = $('saveCopy'); if(b) b.hidden = !editing;
-  const mj = $('q2jobBtn'); if(mj) mj.hidden = !editing;
+  const mj = $('q2jobBtn'); if(mj){ mj.hidden = !editing; mj.textContent = 'Make job'; mj.dataset.acc = '';
+    if(editing && editing.id && sb){ const id = editing.id;
+      Promise.all([sb.from('quotes').select('id,status,account_id,lines,options,job_type,total,sub,vat,accepted_sections,accepted_total').eq('id', id).maybeSingle(),
+        sb.from('jobs').select('id,quote_id,quote_sections,status,account_id,visits(status)').eq('quote_id', id)]).then(([q, j])=>{
+        if(!editing || editing.id!==id || !q.data) return;
+        const st = quoteJobState(q.data, (j.data||[]).map(x=>Object.assign(x, {booked:(x.visits||[]).some(v=>v.status==='booked'||v.status==='done')})));
+        if(st && st.full){ mj.textContent = st.booked ? '✓ Job booked' : '✓ Job made – book it'; mj.dataset.acc = st.account_id||q.data.account_id||''; }
+        else if(st) mj.textContent = 'Make another job';
+      }).catch(()=>{}); } }
   const s = $('saveQ'); if(s) s.textContent = editing ? 'Update quote' : 'Save quote';
   if(typeof WEBSITE!=='undefined') WEBSITE.showForQuote(editing && editing.id);
 }
@@ -1604,7 +1612,9 @@ async function refreshCustomerCopy(id){
 }
 $('saveQ').onclick = ()=> saveQuote(false);
 $('saveCopy').onclick = ()=> saveQuote(true);
-$('q2jobBtn').onclick = ()=>{ if(editing && editing.id) quoteToJob(editing.id); };
+$('q2jobBtn').onclick = ()=>{ const b = $('q2jobBtn');
+  if(b.dataset.acc){ try{ sessionStorage.setItem('acTab', JSON.stringify({id:b.dataset.acc, tab:'jobs'})); }catch(e){} ACCOUNTS.open(b.dataset.acc); return; }
+  if(editing && editing.id) quoteToJob(editing.id); };
 
 /* ---------- saved quotes list ---------- */
 let quotesLoaded = false;
@@ -1617,6 +1627,8 @@ async function loadQuotes(){
     const {data, error} = await sb.from('quotes').select(sel).order('created_at', {ascending:false}).limit(500);
     if(error) throw error;
     quotes = data; quotesLoaded = true; LS.set('purgoQuotes', quotes);
+    try{ const jq = await sb.from('jobs').select('id,quote_id,quote_sections,status,account_id,visits(status)').not('quote_id', 'is', null).limit(2000);
+      quoteJobs = (jq.data||[]).map(j=>Object.assign(j, {booked:(j.visits||[]).some(v=>v.status==='booked'||v.status==='done')})); }catch(e){}
     if(typeof WEBSITE!=='undefined') await WEBSITE.loadTags();
     quotesErr = '';
   }catch(e){ if(!quotesLoaded) quotes = LS.get('purgoQuotes', []); quotesErr = isNetErr(e) ? 'Could not reach the server, so this is the copy saved on this device.' : ('Could not load saved quotes: ' + (e.message||e)); }
@@ -1639,7 +1651,7 @@ function renderQuoteList(){
     const prof = ROLE==='admin' ? (qc ? `<small style="display:block;color:var(--muted);font-size:.72rem">${gbp(qc.profit)} · ${qc.margin}%</small>` : `<small style="display:block;color:var(--muted);font-size:.72rem">open for profit</small>`) : '';
     const status = x.queued ? '<span class="pill queued">Waiting</span>' :
       `<select data-status="${x.id}" aria-label="Status">${['draft','sent','accepted','declined'].map(s=>`<option value="${s}" ${s===x.status?'selected':''}>${s[0].toUpperCase()+s.slice(1)}</option>`).join('')}</select>`;
-    return `<div class="qitem"><div class="m"><b>${esc(x.customer||x.address||x.ref)}</b>${!x.queued && typeof WEBSITE!=='undefined' ? WEBSITE.tag(x.id) : ''}<small>${esc(x.address||'')}${x.postcode?' · '+esc(x.postcode):''}</small>${quoteExpLine(x)}${x.status==='sent' && x.follow_up_at ? `<small class="fu-next">${new Date(x.follow_up_at)<=new Date() ? 'Follow-up due' : 'Follow up '+fmtDay(x.follow_up_at)}${x.follow_up_count?` · followed up ${x.follow_up_count}×`:''}</small>` : ''}${x.status==='accepted' && acceptedNames(x) ? `<small class="fu-next ok">Accepted only: ${esc(acceptedNames(x).join(', '))} · ${gbp(x.accepted_total)}${x.accepted_name?' (online, '+esc(x.accepted_name)+')':''}</small>` : x.accepted_name ? `<small class="fu-next ok">Accepted online by ${esc(x.accepted_name)}</small>` : x.viewed_at && x.status==='sent' ? `<small class="fu-next">Customer opened it ${+x.view_count>1 ? `${x.view_count} times · last ${fmtDay(x.last_viewed_at||x.viewed_at)}` : fmtDay(x.viewed_at)}</small>` : ''}<small>${x.quote_no ? noLabel(x.quote_no) : 'Number given on upload'} · ${x.created_at?new Date(x.created_at).toLocaleDateString('en-GB'):''} · ${esc(x.created_by_name||'')}</small></div>${status}<div class="v">${gbp(x.total||0)}${prof}</div><div class="qacts">${!x.queued && x.status!=='declined' ? `<button class="btn sm ${x.status==='accepted'?'pri':''}" type="button" data-q2job="${x.id}">Make job</button>` : ''}${!x.queued && (x.status==='sent'||x.status==='accepted') && optionsOf(x).sections.length>1 ? `<button class="btn sm" type="button" data-accwork="${x.id}">${x.status==='accepted'?'Accepted work':'Part accept'}</button>` : ''}<button class="btn sm" type="button" ${x.queued?`data-openq-local="${esc(x.ref)}"`:`data-openq="${x.id}"`}>Open</button>${x.queued ? `<button class="btn sm del" type="button" data-delq-local="${esc(x.ref)}">Delete</button>` : (ROLE==='admin' ? `<button class="btn sm del" type="button" data-delq="${x.id}">Delete</button>` : '')}</div></div>`;
+    return `<div class="qitem"><div class="m"><b>${esc(x.customer||x.address||x.ref)}</b>${!x.queued && typeof WEBSITE!=='undefined' ? WEBSITE.tag(x.id) : ''}<small>${esc(x.address||'')}${x.postcode?' · '+esc(x.postcode):''}</small>${quoteExpLine(x)}${x.status==='sent' && x.follow_up_at ? `<small class="fu-next">${new Date(x.follow_up_at)<=new Date() ? 'Follow-up due' : 'Follow up '+fmtDay(x.follow_up_at)}${x.follow_up_count?` · followed up ${x.follow_up_count}×`:''}</small>` : ''}${x.status==='accepted' && acceptedNames(x) ? `<small class="fu-next ok">Accepted only: ${esc(acceptedNames(x).join(', '))} · ${gbp(x.accepted_total)}${x.accepted_name?' (online, '+esc(x.accepted_name)+')':''}</small>` : x.accepted_name ? `<small class="fu-next ok">Accepted online by ${esc(x.accepted_name)}</small>` : x.viewed_at && x.status==='sent' ? `<small class="fu-next">Customer opened it ${+x.view_count>1 ? `${x.view_count} times · last ${fmtDay(x.last_viewed_at||x.viewed_at)}` : fmtDay(x.viewed_at)}</small>` : ''}<small>${x.quote_no ? noLabel(x.quote_no) : 'Number given on upload'} · ${x.created_at?new Date(x.created_at).toLocaleDateString('en-GB'):''} · ${esc(x.created_by_name||'')}</small></div>${status}<div class="v">${gbp(x.total||0)}${prof}</div><div class="qacts">${!x.queued && x.status!=='declined' ? ((st=>st && st.full ? jobDoneBtn(x, st) : `<button class="btn sm ${x.status==='accepted'?'pri':''}" type="button" data-q2job="${x.id}">${st?'Make another job':'Make job'}</button>`)(quoteJobState(x, quoteJobs))) : ''}${!x.queued && (x.status==='sent'||x.status==='accepted') && optionsOf(x).sections.length>1 ? `<button class="btn sm" type="button" data-accwork="${x.id}">${x.status==='accepted'?'Accepted work':'Part accept'}</button>` : ''}<button class="btn sm" type="button" ${x.queued?`data-openq-local="${esc(x.ref)}"`:`data-openq="${x.id}"`}>Open</button>${x.queued ? `<button class="btn sm del" type="button" data-delq-local="${esc(x.ref)}">Delete</button>` : (ROLE==='admin' ? `<button class="btn sm del" type="button" data-delq="${x.id}">Delete</button>` : '')}</div></div>`;
   }).join('') : `<p class="hint">${quotesLoading && !quotes.length ? 'Loading saved quotes…' : quotes.length ? 'No quotes match the search or filters above.' : quotesErr ? '' : 'No saved quotes yet. Quotes appear here once someone saves one.'}</p>`;
   if(quotesErr) $('qList').insertAdjacentHTML('afterbegin', `<p class="note w">${esc(quotesErr)} <button class="btn sm" type="button" onclick="loadQuotes()">Try again</button></p>`);
 }
@@ -1676,6 +1688,19 @@ document.addEventListener('change', async e=>{
   if(e.target.value==='accepted' && q && optionsOf(q).sections.length>1){ if(!(await setAcceptedWork(q))) renderQuoteList(); return; }
   await setQuoteStatus(id, e.target.value);
 });
+// has the quote already been made into jobs? jobs: [{quote_id, quote_sections, booked}] for it.
+// null = not yet; {full} = every part the customer took is on a job; {booked} = one of them has a visit booked or done
+function quoteJobState(q, jobs){
+  const js = (jobs||[]).filter(j=>j.quote_id===q.id && j.status!=='cancelled');
+  if(!js.length) return null;
+  const all = optionsOf(q).sections.map(x=>x.name), want = acceptedNames(q) || all;
+  const done = js.flatMap(j=> Array.isArray(j.quote_sections) && j.quote_sections.length ? j.quote_sections : all);
+  return {full: all.length<=1 || want.every(n=>done.includes(n)), booked: js.some(j=>j.booked), account_id: js[0].account_id};
+}
+const jobDoneBtn = (q, st) => `<button class="btn sm" type="button" data-q2acc="${esc(st.account_id||q.account_id||'')}" title="Open the customer's jobs">${st.booked ? '✓ Job booked' : '✓ Job made – book it'}</button>`;
+let quoteJobs = [];   // jobs made from quotes, for the Quotes list
+document.addEventListener('click', e=>{ const b = e.target.closest('[data-q2acc]'); if(!b || !b.dataset.q2acc) return; e.preventDefault();
+  try{ sessionStorage.setItem('acTab', JSON.stringify({id:b.dataset.q2acc, tab:'jobs'})); }catch(x){} if(typeof ACCOUNTS!=='undefined') ACCOUNTS.open(b.dataset.q2acc); });
 // make a quote into a job (Quotes list, or the open quote): accepted if it wasn't already, then the account's job form
 async function quoteToJob(id){
   if(typeof ACCOUNTS==='undefined' || !ACCOUNTS.makeJob){ flash('Open the customer\'s account to make the job'); return; }
