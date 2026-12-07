@@ -21,6 +21,9 @@ const ACCOUNTS = (()=>{
 
   let list = [], loaded = false, loading = false, err = '';
   let f = {q:'', kind:'', status:''}, sortKey = 'recent';
+  // this account's jobs made from quotes, with whether each has a visit booked or done (for "Job booked" on its quotes)
+  const accQuoteJobs = () => { const J = (detail && detail.jobsData) || {jobs:[], visits:[]};
+    return (J.jobs||[]).filter(j=>j.quote_id).map(j=>Object.assign({}, j, {booked:(J.visits||[]).some(v=>v.job_id===j.id && (v.status==='booked'||v.status==='done'))})); };
   let pendingMk = null;   // a quote to make into a job once its account has opened (from the Quotes list or the quote screen)
   let cur = null, tab = 'overview', detail = null, composer = null, editContact = null, editAddr = null, pfForm = false, mergeOpen = false, pdOpen = null;
   let newAddrs = [{line:'', pc:''}];
@@ -464,7 +467,7 @@ const ACCOUNTS = (()=>{
         return `<div class="qitem"><div class="m"><b>${q.quote_no ? noLabel(q.quote_no) : esc(q.ref)}</b><small>${esc(q.address||'')}${q.postcode?' · '+esc(q.postcode):''}</small><small>${fmtD(q.created_at)} · ${esc(q.created_by_name||'')}${q.sent_at?' · sent '+fmtD(q.sent_at):''}</small>${part ? `<small class="fu-next ok">Accepted only: ${esc(part.join(', '))} · ${gbp(q.accepted_total)}</small>` : ''}${typeof quoteExpLine==='function' ? quoteExpLine(q) : ''}</div>
           <span class="pill ${q.status}">${part?'Part accepted':typeof quoteExpired==='function' && quoteExpired(q) ? (q.requote_at ? 'Update asked' : 'Expired') : QST[q.status]||q.status}</span>
           <div class="v">${gbp(q.total||0)}${admin && qc ? `<small style="display:block;color:var(--muted);font-size:.72rem">${gbp(qc.profit)} · ${qc.margin}%</small>` : ''}</div>
-          <div class="qacts">${(q.status==='sent'||q.status==='accepted') && multi ? `<button class="btn sm" type="button" data-acwork="${q.id}">${q.status==='accepted'?'Accepted work':'Part accept'}</button>` : ''}${(q.status==='accepted'||q.status==='sent'||q.status==='draft') && typeof JOBS!=='undefined' ? `<button class="btn sm ${q.status==='accepted'?'pri':''}" type="button" data-mkjob="${q.id}" title="${q.status==='accepted'?'Make a job from this quote':'Mark the quote accepted and make a job from it'}">Make job</button>` : ''}<button class="btn sm" type="button" data-openq="${q.id}">Open</button></div></div>`;
+          <div class="qacts">${(q.status==='sent'||q.status==='accepted') && multi ? `<button class="btn sm" type="button" data-acwork="${q.id}">${q.status==='accepted'?'Accepted work':'Part accept'}</button>` : ''}${(q.status==='accepted'||q.status==='sent'||q.status==='draft') && typeof JOBS!=='undefined' ? ((st=>st && st.full ? `<button class="btn sm" type="button" data-acjobs title="See the job">${st.booked?'✓ Job booked':'✓ Job made – book it'}</button>` : `<button class="btn sm ${q.status==='accepted'?'pri':''}" type="button" data-mkjob="${q.id}" title="${q.status==='accepted'?'Make a job from this quote':'Mark the quote accepted and make a job from it'}">${st?'Make another job':'Make job'}</button>`)(quoteJobState(q, accQuoteJobs()))) : ''}<button class="btn sm" type="button" data-openq="${q.id}">Open</button></div></div>`;
       }).join('') || '<p class="hint">No quotes for this account yet.</p>'}</div></section>`;
   }
 
@@ -519,6 +522,7 @@ const ACCOUNTS = (()=>{
   function wire(){
     const a = detail.acc;
     root().querySelectorAll('[data-acwork]').forEach(b=> b.onclick = async ()=>{ const q = detail.quotes.find(x=>x.id===b.dataset.acwork); if(q && await setAcceptedWork(q)) renderDetail(); });
+    root().querySelectorAll('[data-acjobs]').forEach(b=> b.onclick = ()=> setTab('jobs'));
     root().querySelectorAll('[data-mkjob]').forEach(b=> b.onclick = async ()=>{
       const q = detail.quotes.find(x=>x.id===b.dataset.mkjob); if(!q) return;
       if(q.status!=='accepted'){
