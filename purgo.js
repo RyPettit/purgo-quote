@@ -1573,7 +1573,7 @@ function worksheet(o){
   if(on('pw')) inputs.pressure = pwRows.filter(r=>+r.sqm>0).map(r=>({name:r.name, surface:(SURF[r.surf]||[r.surf])[0], sqm:+r.sqm||0, soiling:r.soil, sand:!!r.sand, chemicals:(r.chems||[]).map(id=>(R.chems.find(c=>c.id===id)||{}).name||id)}));
   return {v:1, made:new Date().toISOString(), crew:o.crew, onsite_h:Math.round(o.hours*100)/100, travel_h:Math.round(o.travelH*2*100)/100,
     tasks:o.tasks.map(t=>({label:t.label, hours:Math.round(t.dur*100)/100, workers:t.w})),
-    groups:o.groups.filter(g=>g.lines.length).map(g=>({name:g.name, lines:g.lines.map(l=>({label:l.label, amt:round2(l.amt), detail:l.detail||'', hidden:!!l.fold}))})),
+    groups:o.groups.filter(g=>g.lines.length).map(g=>({name:g.name, lines:g.lines.map(l=>({label:l.label, amt:round2(l.amt), detail:l.detail||'', hidden:!!l.fold, discount:!!l.disc}))})),
     materials:o.mats.map(m=>Object.assign({}, m)), inputs, method:o.notes.slice(), warnings:o.warn.map(w=>w[1]), job_notes:($('jobNotes')||{}).value||'',
     sub:round2(o.sub), vat:round2(o.vat), total:round2(o.total)};
 }
