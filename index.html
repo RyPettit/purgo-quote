@@ -308,6 +308,14 @@
       <label class="f wide">Search<input id="qSearch" type="search" placeholder="Customer, address, postcode or quote ref"></label>
       <label class="f">Status<select id="qStatus"><option value="">All</option><option value="draft">Draft</option><option value="sent">Sent</option><option value="accepted">Accepted</option><option value="declined">Declined</option></select></label>
       <label class="f">Quoted by<select id="qBy"><option value="">Anyone</option></select></label>
+      <label class="f">Sort by<select id="qSort">
+        <option value="added">Date added (newest)</option>
+        <option value="added_old">Date added (oldest)</option>
+        <option value="decided">Accepted / declined date</option>
+        <option value="modified">Last modified</option>
+        <option value="status">Status</option>
+        <option value="creator">Quoted by</option>
+      </select></label>
     </div>
     <div class="qlist" id="qList"></div>
   </section>
@@ -473,7 +481,7 @@
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="config.js"></script>
 <script src="vendor/supabase-2.117.3.js"></script>
-<script src="purgo.js?v=7a36442264"></script>
+<script src="purgo.js?v=27a91c1b6b"></script>
 <script src="measure.js?v=f88bc2a42d"></script>
 <script src="portfolio.js?v=6e39ec31a2"></script>
 <script src="mail.js?v=2d98b1739d"></script>
