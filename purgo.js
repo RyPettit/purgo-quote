@@ -1650,7 +1650,7 @@ async function loadQuotes(){
   quotesLoading = true; renderQuoteList();
   if(!sb || !navigator.onLine){ if(!quotesLoaded) quotes = LS.get('purgoQuotes', []); renderQuoteList(); return; }
   try{
-    const sel = 'id,ref,quote_no,status,customer,address,postcode,phone,email,total,created_at,created_by,created_by_name,sent_at,follow_up_at,follow_up_count,last_follow_up,viewed_at,last_viewed_at,view_count,accepted_at,accepted_name,accepted_sections,accepted_total,lines,options,sub,vat,job_type,valid_until,requote_at' + (ROLE==='admin' ? ',quote_costs(profit,margin)' : '');
+    const sel = 'id,ref,quote_no,status,customer,address,postcode,phone,email,total,created_at,created_by,created_by_name,sent_at,follow_up_at,follow_up_count,last_follow_up,viewed_at,last_viewed_at,view_count,accepted_at,accepted_name,accepted_sections,accepted_total,lines,options,sub,vat,job_type,valid_until,requote_at,updated_at,declined_at,status_by_name' + (ROLE==='admin' ? ',quote_costs(profit,margin)' : '');
     const {data, error} = await sb.from('quotes').select(sel).order('created_at', {ascending:false}).limit(500);
     if(error) throw error;
     quotes = data; quotesLoaded = true; LS.set('purgoQuotes', quotes);
@@ -1666,23 +1666,53 @@ async function loadQuotes(){
   by.innerHTML = '<option value="">Anyone</option>' + names.map(n=>`<option ${n===cur?'selected':''}>${esc(n)}</option>`).join('');
   renderQuoteList();
 }
+// Quotes page sort (remembered on this device). Ties go newest first.
+const fmtDT = d => d ? new Date(d).toLocaleString('en-GB', {day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit', timeZone:'Europe/London'}) : '';
+const decidedAt = x => x.status==='accepted' ? (x.accepted_at || x.updated_at) : x.status==='declined' ? (x.declined_at || x.updated_at) : null;
+const Q_ST_ORDER = {draft:0, sent:1, accepted:2, declined:3};
+function sortQuotes(list, by){
+  const t = d => d ? new Date(d).getTime() : 0, newest = (a,b)=> t(b.created_at) - t(a.created_at);
+  const cmp = {
+    added: newest,
+    added_old: (a,b)=> t(a.created_at) - t(b.created_at),
+    decided: (a,b)=> (t(decidedAt(b)) - t(decidedAt(a))) || newest(a,b),            // undecided quotes go last
+    modified: (a,b)=> (t(b.updated_at||b.created_at) - t(a.updated_at||a.created_at)) || newest(a,b),
+    status: (a,b)=> ((Q_ST_ORDER[a.status] ?? 9) - (Q_ST_ORDER[b.status] ?? 9)) || newest(a,b),
+    creator: (a,b)=> String(a.created_by_name||'~').localeCompare(String(b.created_by_name||'~')) || newest(a,b)
+  }[by] || newest;
+  return list.sort(cmp);
+}
+// the accepted / declined line on a quote, with the date and time
+function decidedLine(x){
+  if(x.status==='accepted'){
+    const when = x.accepted_at ? ' · ' + fmtDT(x.accepted_at) : '';
+    const who = x.accepted_name && !x.status_by_name ? `online by ${esc(x.accepted_name)}` : x.status_by_name ? `by ${esc(x.status_by_name)}` : '';
+    if(acceptedNames(x)) return `<small class="fu-next ok">Accepted only: ${esc(acceptedNames(x).join(', '))} · ${gbp(x.accepted_total)}${who ? ` (${who})` : ''}${when}</small>`;
+    return who || when ? `<small class="fu-next ok">Accepted${who ? ' ' + who : ''}${when}</small>` : '';
+  }
+  if(x.status==='declined' && (x.declined_at || x.status_by_name)) return `<small class="fu-next">Declined${x.status_by_name ? ' by ' + esc(x.status_by_name) : ''}${x.declined_at ? ' · ' + fmtDT(x.declined_at) : ''}</small>`;
+  return '';
+}
 function renderQuoteList(){
   const q = $('qSearch').value.trim().toLowerCase(), st = $('qStatus').value, by = $('qBy').value;
   const queued = ME ? outbox().map(x=>Object.assign({queued:true, status:'draft', created_at:x.queuedAt}, x.rec)) : [];
   const list = queued.concat(quotes).filter(x=>
     (!q || [x.customer,x.address,x.postcode,x.quote_no?noLabel(x.quote_no):'',x.quote_no||''].join(' ').toLowerCase().includes(q)) &&
     (!st || x.status===st) && (!by || x.created_by_name===by));
+  sortQuotes(list, $('qSort').value);
   $('qSub').textContent = quotesLoading && !quotes.length ? 'Loading…' : `${quotes.length} saved${queued.length?` · ${queued.length} waiting to upload`:''}`;
   $('qList').innerHTML = list.length ? list.slice(0,200).map(x=>{
     const qc = Array.isArray(x.quote_costs) ? x.quote_costs[0] : x.quote_costs;
     const prof = ROLE==='admin' ? (qc ? `<small style="display:block;color:var(--muted);font-size:.72rem">${gbp(qc.profit)} · ${qc.margin}%</small>` : `<small style="display:block;color:var(--muted);font-size:.72rem">open for profit</small>`) : '';
     const status = x.queued ? '<span class="pill queued">Waiting</span>' :
       `<select data-status="${x.id}" aria-label="Status">${['draft','sent','accepted','declined'].map(s=>`<option value="${s}" ${s===x.status?'selected':''}>${s[0].toUpperCase()+s.slice(1)}</option>`).join('')}</select>`;
-    return `<div class="qitem"><div class="m"><b>${esc(x.customer||x.address||x.ref)}</b>${!x.queued && typeof WEBSITE!=='undefined' ? WEBSITE.tag(x.id) : ''}<small>${esc(x.address||'')}${x.postcode?' · '+esc(x.postcode):''}</small>${quoteExpLine(x)}${x.status==='sent' && x.follow_up_at ? `<small class="fu-next">${new Date(x.follow_up_at)<=new Date() ? 'Follow-up due' : 'Follow up '+fmtDay(x.follow_up_at)}${x.follow_up_count?` · followed up ${x.follow_up_count}×`:''}</small>` : ''}${x.status==='accepted' && acceptedNames(x) ? `<small class="fu-next ok">Accepted only: ${esc(acceptedNames(x).join(', '))} · ${gbp(x.accepted_total)}${x.accepted_name?' (online, '+esc(x.accepted_name)+')':''}</small>` : x.accepted_name ? `<small class="fu-next ok">Accepted online by ${esc(x.accepted_name)}</small>` : x.viewed_at && x.status==='sent' ? `<small class="fu-next">Customer opened it ${+x.view_count>1 ? `${x.view_count} times · last ${fmtDay(x.last_viewed_at||x.viewed_at)}` : fmtDay(x.viewed_at)}</small>` : ''}<small>${x.quote_no ? noLabel(x.quote_no) : 'Number given on upload'} · ${x.created_at?new Date(x.created_at).toLocaleDateString('en-GB'):''} · ${esc(x.created_by_name||'')}</small></div>${status}<div class="v">${gbp(x.total||0)}${prof}</div><div class="qacts">${!x.queued && x.status!=='declined' ? ((st=>st && st.full ? jobDoneBtn(x, st) : `<button class="btn sm ${x.status==='accepted'?'pri':''}" type="button" data-q2job="${x.id}">${st?'Make another job':'Make job'}</button>`)(quoteJobState(x, quoteJobs))) : ''}${!x.queued && (x.status==='sent'||x.status==='accepted') && optionsOf(x).sections.length>1 ? `<button class="btn sm" type="button" data-accwork="${x.id}">${x.status==='accepted'?'Accepted work':'Part accept'}</button>` : ''}<button class="btn sm" type="button" ${x.queued?`data-openq-local="${esc(x.ref)}"`:`data-openq="${x.id}"`}>Open</button>${x.queued ? `<button class="btn sm del" type="button" data-delq-local="${esc(x.ref)}">Delete</button>` : (ROLE==='admin' ? `<button class="btn sm del" type="button" data-delq="${x.id}">Delete</button>` : '')}</div></div>`;
+    return `<div class="qitem"><div class="m"><b>${esc(x.customer||x.address||x.ref)}</b>${!x.queued && typeof WEBSITE!=='undefined' ? WEBSITE.tag(x.id) : ''}<small>${esc(x.address||'')}${x.postcode?' · '+esc(x.postcode):''}</small>${quoteExpLine(x)}${x.status==='sent' && x.follow_up_at ? `<small class="fu-next">${new Date(x.follow_up_at)<=new Date() ? 'Follow-up due' : 'Follow up '+fmtDay(x.follow_up_at)}${x.follow_up_count?` · followed up ${x.follow_up_count}×`:''}</small>` : ''}${decidedLine(x) || (x.viewed_at && x.status==='sent' ? `<small class="fu-next">Customer opened it ${+x.view_count>1 ? `${x.view_count} times · last ${fmtDay(x.last_viewed_at||x.viewed_at)}` : fmtDay(x.viewed_at)}</small>` : '')}<small>${x.quote_no ? noLabel(x.quote_no) : 'Number given on upload'} · ${x.created_at?new Date(x.created_at).toLocaleDateString('en-GB'):''} · ${esc(x.created_by_name||'')}${$('qSort').value==='modified' && x.updated_at ? ' · last changed ' + fmtDT(x.updated_at) : ''}</small></div>${status}<div class="v">${gbp(x.total||0)}${prof}</div><div class="qacts">${!x.queued && x.status!=='declined' ? ((st=>st && st.full ? jobDoneBtn(x, st) : `<button class="btn sm ${x.status==='accepted'?'pri':''}" type="button" data-q2job="${x.id}">${st?'Make another job':'Make job'}</button>`)(quoteJobState(x, quoteJobs))) : ''}${!x.queued && (x.status==='sent'||x.status==='accepted') && optionsOf(x).sections.length>1 ? `<button class="btn sm" type="button" data-accwork="${x.id}">${x.status==='accepted'?'Accepted work':'Part accept'}</button>` : ''}<button class="btn sm" type="button" ${x.queued?`data-openq-local="${esc(x.ref)}"`:`data-openq="${x.id}"`}>Open</button>${x.queued ? `<button class="btn sm del" type="button" data-delq-local="${esc(x.ref)}">Delete</button>` : (ROLE==='admin' ? `<button class="btn sm del" type="button" data-delq="${x.id}">Delete</button>` : '')}</div></div>`;
   }).join('') : `<p class="hint">${quotesLoading && !quotes.length ? 'Loading saved quotes…' : quotes.length ? 'No quotes match the search or filters above.' : quotesErr ? '' : 'No saved quotes yet. Quotes appear here once someone saves one.'}</p>`;
   if(quotesErr) $('qList').insertAdjacentHTML('afterbegin', `<p class="note w">${esc(quotesErr)} <button class="btn sm" type="button" onclick="loadQuotes()">Try again</button></p>`);
 }
 ['qSearch','qStatus','qBy'].forEach(id=> $(id).addEventListener('input', renderQuoteList));
+$('qSort').value = LS.get('purgoQuoteSort', 'added') || 'added';
+$('qSort').addEventListener('change', ()=>{ LS.set('purgoQuoteSort', $('qSort').value); renderQuoteList(); });
 $('qRefresh').onclick = loadQuotes;
 // a sent quote past its valid-until date (supabase/quote-expiry.sql): the customer can't accept it online any more.
 // Emailing it again gives them a fresh 30 days.
