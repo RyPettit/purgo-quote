@@ -742,7 +742,7 @@ const JOBS = (()=>{
           if(sc==='first'){ v.discount_first_only = true; v.price = v.base_price; }   // the first visit gets the discount; later visits are full price
         }
         if(!v.line && !v.postcode){ flash('Add the address for this job'); return; }
-        if(!(v.price>0) && !confirmInline('jf0', 'No price set. Press Save again to save it at £0.')) return;
+        if(!(v.price>0) && !(v.base_price>0 && v.discount_value>0) && !confirmInline('jf0', 'No price set. Press Save again to save it at £0.')) return;
         if(v.round_id && v.round_id!==old.round_id){ v.round_order = jobs.filter(j=>j.round_id===v.round_id).length + 1; }
         if(!v.round_id) v.round_order = null;
         if(id==='new'){ v.created_by_name = ME.name; if(acc.prefill && acc.prefill.portfolio_site_id) v.portfolio_site_id = acc.prefill.portfolio_site_id; if(acc.prefill && acc.prefill.quote_id){ v.quote_id = acc.prefill.quote_id; if(acc.prefill.quote_sections) v.quote_sections = acc.prefill.quote_sections; if(acc.prefill.quote_detail) v.quote_detail = acc.prefill.quote_detail; } }
