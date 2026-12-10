@@ -554,6 +554,7 @@ function calcNow(){
   const pre = sub + o.discTotal;
   if(pre>0 && pre<min){ line(ag, 'Minimum charge top-up', min-pre, `Minimum ${ctype==='com'?'commercial':'residential'} job ${gbp(min)}`); sub += min-pre; }
   if(o.discTotal>0 && sub<min && sub>0) o.warn.push(['w', `Discounts bring this job to ${gbp(sub)}, under the ${gbp(min)} minimum ${ctype==='com'?'commercial':'residential'} charge.`]);
+  o.priced = o.groups.some(g=>g.lines.some(l=>l.amt>0));   // work is priced, even if a 100% discount takes it to £0
   o.sub = sub; o.min = min; o.vatRate = $('vatOn').checked ? R.vat : 0;
   o.vat = $('vatOn').checked ? sub*R.vat/100 : 0;
   o.total = sub + o.vat;
@@ -881,7 +882,7 @@ async function imgData(src){ const b = await (await fetch(src)).blob(); return a
 async function ensureNumber(){
   if(!navigator.onLine || !sb || !ME) return;
   const o = last || calc();
-  if(!(o.sub>0) || (!$('addr').value.trim() && !normPc($('pc').value))) return;
+  if(!(o.sub>0 || o.priced) || (!$('addr').value.trim() && !normPc($('pc').value))) return;
   await saveQuote(false);
 }
 async function quotePdf(){
@@ -1037,7 +1038,7 @@ $('copyQ').onclick = async ()=>{
   }
 };
 // Quotes tab: the saved list, with New quote (a blank form) and, while one's in progress, a way back to it
-function quoteInProgress(){ const o = last || calc(); return !!(editing || o.sub>0 || $('cust').value.trim() || $('addr').value.trim()); }
+function quoteInProgress(){ const o = last || calc(); return !!(editing || o.sub>0 || o.priced || $('cust').value.trim() || $('addr').value.trim()); }
 function syncQuoteBtns(){ const b = $('qCarry'); if(!b) return; const on = quoteInProgress(); b.hidden = !on; if(on){ const c = $('cust').value.trim(); b.textContent = editing ? `Back to ${fullRef()}` : `Back to unsaved quote${c ? ' – ' + c : ''}`; } }
 $('qNew').onclick = ()=>{ $('newJob').click(); show('quote'); };
 $('qCarry').onclick = ()=> show('quote');
@@ -1589,7 +1590,7 @@ async function pushQuote(rec, addr, costs){
 async function saveQuote(asNew){
   const o = last || calc();
   if(!$('addr').value.trim() && !normPc($('pc').value)){ flash('Add an address or postcode first'); return; }
-  if(!(o.sub>0)){ flash('Nothing priced yet'); return; }
+  if(!(o.sub>0 || o.priced)){ flash('Nothing priced yet'); return; }
   // a quote with no account yet: warn if the customer may already have one, before a duplicate is made
   if(!quoteAccount && navigator.onLine && sb && typeof ACCOUNTS!=='undefined'){
     const d = {name:$('cust').value.trim(), email:$('email').value.trim(), phone:$('phone').value.trim(), postcode:fmtPc($('pc').value), line:$('addr').value.trim()};
