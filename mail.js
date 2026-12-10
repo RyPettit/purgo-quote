@@ -95,7 +95,7 @@ const MAIL = (()=>{
   /* ---------- email the open quote ---------- */
   async function emailQuote(){
     const o = last || calc();
-    if(!(o.sub>0)){ flash('Add some work to the quote first'); return; }
+    if(!(o.sub>0 || o.priced)){ flash('Add some work to the quote first'); return; }
     if(!navigator.onLine){ flash('Emailing a quote needs a connection'); return; }
     const btn = $('emailQ'); btn.disabled = true;
     try{
