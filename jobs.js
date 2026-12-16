@@ -411,11 +411,12 @@ const JOBS = (()=>{
       const dayLenM = toMin(o.to) - toMin(o.from);
       const units = () => groupsOf().flatMap(g => g.reduce((t2,j)=>t2+durOf(j),0) > dayLenM ? g.map(j=>[j]) : [g]);   // a group too big for one day is taken job by job
       const here = at || from0;
+      const dist = (a2, b2) => { const dd = drive(a2, b2); return dd.mi===null ? dd.min/2 : dd.mi; };
       // driving order from where the day starts, then times (each job after the first allows its drive; time off is skipped)
       const simulate = list => {
         const rest = list.slice(), order = []; let pos = here;
         if(!pos){ order.push(rest.shift()); pos = order[0]; }
-        while(rest.length){ let bi = 0, bd = 1e9; rest.forEach((j,i)=>{ const dd = drive(pos, j).min; if(dd < bd){ bd = dd; bi = i; } }); pos = rest[bi]; order.push(rest.splice(bi,1)[0]); }
+        while(rest.length){ let bi = 0, bd = 1e9; rest.forEach((j,i)=>{ const dd = dist(pos, j); if(dd < bd){ bd = dd; bi = i; } }); pos = rest[bi]; order.push(rest.splice(bi,1)[0]); }
         let tt = t, prev = here; const out = [];
         for(const j of order){
           const gap = prev ? drive(prev, j).min : 0;
@@ -425,8 +426,16 @@ const JOBS = (()=>{
         }
         return out;
       };
-      const near = (g, list) => Math.min(...g.map(j=> Math.min(...list.map(k=>drive(k, j).min))));
+      const near = (g, list) => Math.min(...g.map(j=> Math.min(...list.map(k=>dist(k, j)))));
+      const nearMin = (g, list) => Math.min(...g.map(j=> Math.min(...list.map(k=>drive(k, j).min))));
       let day = [], plan = null;
+      const longs = left.filter(j=>durOf(j) > dayLenM);
+      if(!here && t === toMin(o.from) && !x.mine.length && longs.length){
+        longs.sort((a,b)=>far(b)-far(a)); const j = longs[0]; left.splice(left.indexOf(j), 1); carry = {job:j, left:durOf(j)}; runLong();
+        rows.forEach((r,i)=>{ const f = i ? rows[i-1].job : from0; r.drive = f && f!==r.job ? drive(f, r.job) : null; });
+        days.push({date:d, rows, finish:T(t), existing:x.mine.length, off:x.blocks.map(blockTxt).join(', ')});
+        continue;
+      }
       {
         // the first group: nearest to where Jamie is, or the furthest from the base on a clear day
         const us = units().sort((g1,g2)=> here ? near(g1,[here]) - near(g2,[here]) : far(g2[0]) - far(g1[0]));
@@ -435,7 +444,7 @@ const JOBS = (()=>{
       if(plan){
         for(;;){
           const anchor = here ? day.concat([here]) : day;
-          const us = units().filter(g=>!g.some(j=>day.includes(j))).map(g=>[g, near(g, anchor)]).filter(([,dd])=>dd <= 25).sort((p1,p2)=>p1[1]-p2[1]);
+          const us = units().filter(g=>!g.some(j=>day.includes(j)) && nearMin(g, anchor) <= 25).map(g=>[g, near(g, anchor)]).sort((p1,p2)=>p1[1]-p2[1]);
           let added = false;
           for(const [g] of us){ const p2 = simulate(day.concat(g)); if(p2){ day = day.concat(g); plan = p2; added = true; break; } }
           if(!added) break;
