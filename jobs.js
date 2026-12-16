@@ -400,7 +400,7 @@ const JOBS = (()=>{
       const rows = []; let t = startM, at = null;
       const put = (job, s0, mins) => { const n = (parts.get(job.id)||0) + 1; parts.set(job.id, n); rows.push({job, time:T(s0), mins, part:n, extra:n>1}); t = up5m(s0 + mins); at = job; };
       // a long job carries on through the day's free stretches (around any time off)
-      const runLong = () => { if(!at && carry && from0) t = up5m(t + drive(from0, carry.job).min); while(carry && carry.left > 0){ let [ws, we] = x.windowAt(t, endM - home(carry.job)); if(ws > t && at) ws = up5m(ws + drive(BASE_PT, carry.job).min); if(we - ws < 30) break; const m = Math.min(carry.left, we - ws); put(carry.job, ws, m); carry.left -= m; } if(carry && carry.left <= 0) carry = null; };
+      const runLong = () => { if(!at && carry && from0) t = up5m(t + drive(from0, carry.job).min); while(carry && carry.left > 0){ let [ws, we] = x.windowAt(t, endM - home(carry.job)); if(ws > t) ws = up5m(ws + drive(BASE_PT, carry.job).min); if(we - ws < 30) break; const m = Math.min(carry.left, we - ws); put(carry.job, ws, m); carry.left -= m; } if(carry && carry.left <= 0) carry = null; };
       if(carry){ runLong(); if(carry){ rows.forEach((r,i)=>{ const f = i ? rows[i-1].job : from0; r.drive = f && f!==r.job ? drive(f, r.job) : null; }); days.push({date:d, rows, finish:T(t), existing:x.mine.length, off:x.blocks.map(blockTxt).join(', ')}); continue; } }
       for(;;){
         if(!left.length) break;
@@ -447,7 +447,7 @@ const JOBS = (()=>{
       const x = info(d); if(x.hol || x.off || x.allDay || (o.skipRounds && x.round)) continue;
       let t = Math.max(toMin(o.from), x.busyTo);
       const [fs, fe] = x.windowAt(t, endM); if(fe - fs < Math.min(leftM, 180)) continue;   // carry on in a decent block, not a gap
-      const t1 = t; while(leftM > 0){ let [ws, we] = x.windowAt(t, endM); if(ws > t && t > t1) ws = up5m(ws + drive(BASE_PT, j).min); if(we - ws < 30) break; const m = Math.min(leftM, we - ws); add(d, ws, m); leftM -= m; t = we; }
+      while(leftM > 0){ let [ws, we] = x.windowAt(t, endM); if(ws > t) ws = up5m(ws + drive(BASE_PT, j).min); if(we - ws < 30) break; const m = Math.min(leftM, we - ws); add(d, ws, m); leftM -= m; t = we; }
     }
     if(!rows.length) return book([j], date, cal, start);
     const {error} = await sb.from('visits').insert(rows);
