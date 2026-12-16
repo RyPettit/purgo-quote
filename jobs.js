@@ -402,24 +402,60 @@ const JOBS = (()=>{
       // a long job carries on through the day's free stretches (around any time off)
       const runLong = () => { if(!at && carry && from0) t = up5m(t + drive(from0, carry.job).min); while(carry && carry.left > 0){ let [ws, we] = x.windowAt(t, endM - home(carry.job)); if(ws > t) ws = up5m(ws + drive(BASE_PT, carry.job).min); if(we - ws < 30) break; const m = Math.min(carry.left, we - ws); put(carry.job, ws, m); carry.left -= m; } if(carry && carry.left <= 0) carry = null; };
       if(carry){ runLong(); if(carry){ rows.forEach((r,i)=>{ const f = i ? rows[i-1].job : from0; r.drive = f && f!==r.job ? drive(f, r.job) : null; }); days.push({date:d, rows, finish:T(t), existing:x.mine.length, off:x.blocks.map(blockTxt).join(', ')}); continue; } }
-      for(;;){
-        if(!left.length) break;
-        if(!at){
-          // start the day with the furthest job left from the base that fits. A job that won't fit in what's
-          // left of the day only starts at the beginning of a clear day (then carries on the next days):
-          // it never fills a gap, which is left for ad hoc work
-          left.sort((a,b)=>far(b)-far(a));
-          const at0 = j => from0 ? up5m(t + drive(from0, j).min) : t, end0 = j => endM - home(j), gap0 = j => drive(from0 || BASE_PT, j).min;
-          const i = left.findIndex(j=>x.fit(at0(j), durOf(j), end0(j), gap0(j)) >= 0);
-          if(i >= 0){ const j = left.splice(i,1)[0]; put(j, x.fit(at0(j), durOf(j), end0(j), gap0(j)), durOf(j)); continue; }
-          if(t === toMin(o.from) && !x.mine.length){ carry = {job:left.shift(), left:0}; carry.left = durOf(carry.job); runLong(); }
-          break;
+      // Fill the day by area. Jobs at the same postcode go together (never split across days, unless together they're
+      // longer than a day). The day starts with the group nearest to where Jamie already is (a job booked earlier
+      // that day, or a long job just finished), or on a clear day the group furthest from the base; then it adds the
+      // group nearest to any job already in the day, while the day (in driving order) still fits.
+      const pcKey = j => normPc(j.postcode || '') || ('#' + j.id);
+      const groupsOf = () => { const m = new Map(); left.forEach(j=>{ const k = pcKey(j); if(!m.has(k)) m.set(k, []); m.get(k).push(j); }); return [...m.values()]; };
+      const dayLenM = toMin(o.to) - toMin(o.from);
+      const units = () => groupsOf().flatMap(g => g.reduce((t2,j)=>t2+durOf(j),0) > dayLenM ? g.map(j=>[j]) : [g]);   // a group too big for one day is taken job by job
+      const here = at || from0;
+      const dist = (a2, b2) => { const dd = drive(a2, b2); return dd.mi===null ? dd.min/2 : dd.mi; };
+      // driving order from where the day starts, then times (each job after the first allows its drive; time off is skipped)
+      const simulate = list => {
+        const rest = list.slice(), order = []; let pos = here;
+        if(!pos){ order.push(rest.shift()); pos = order[0]; }
+        while(rest.length){ let bi = 0, bd = 1e9; rest.forEach((j,i)=>{ const dd = dist(pos, j); if(dd < bd){ bd = dd; bi = i; } }); pos = rest[bi]; order.push(rest.splice(bi,1)[0]); }
+        let tt = t, prev = here; const out = [];
+        for(const j of order){
+          const gap = prev ? drive(prev, j).min : 0;
+          const s0 = x.fit(up5m(tt + gap), durOf(j), endM, gap || drive(BASE_PT, j).min);
+          if(s0 < 0) return null;
+          out.push([j, s0]); tt = s0 + durOf(j); prev = j;
         }
-        // then the nearest job that still fits (within about 25 minutes' drive), driving from the last one
-        let bi = -1, bd = 1e9;
-        left.forEach((j,i)=>{ const dd = drive(at, j).min; if(dd <= 25 && dd < bd && x.fit(up5m(t + dd), durOf(j), endM - home(j), dd) >= 0){ bd = dd; bi = i; } });
-        if(bi < 0) break;   // the rest of the day is left free for ad hoc work
-        const j = left.splice(bi, 1)[0]; put(j, x.fit(up5m(t + drive(at, j).min), durOf(j), endM - home(j), drive(at, j).min), durOf(j));
+        return out;
+      };
+      const near = (g, list) => Math.min(...g.map(j=> Math.min(...list.map(k=>dist(k, j)))));
+      const nearMin = (g, list) => Math.min(...g.map(j=> Math.min(...list.map(k=>drive(k, j).min))));
+      let day = [], plan = null;
+      const longs = left.filter(j=>durOf(j) > dayLenM);
+      if(!here && t === toMin(o.from) && !x.mine.length && longs.length){
+        longs.sort((a,b)=>far(b)-far(a)); const j = longs[0]; left.splice(left.indexOf(j), 1); carry = {job:j, left:durOf(j)}; runLong();
+        rows.forEach((r,i)=>{ const f = i ? rows[i-1].job : from0; r.drive = f && f!==r.job ? drive(f, r.job) : null; });
+        days.push({date:d, rows, finish:T(t), existing:x.mine.length, off:x.blocks.map(blockTxt).join(', ')});
+        continue;
+      }
+      {
+        // the first group: nearest to where Jamie is, or the furthest from the base on a clear day
+        const us = units().sort((g1,g2)=> here ? near(g1,[here]) - near(g2,[here]) : far(g2[0]) - far(g1[0]));
+        for(const g of us){ const p2 = simulate(g); if(p2){ day = g.slice(); plan = p2; break; } }
+      }
+      if(plan){
+        for(;;){
+          const anchor = here ? day.concat([here]) : day;
+          // closest first, keeping to the same postcode sector (e.g. HU13 9), then the same district (HU13), where there's work
+          const sec = j => { const n = normPc(j.postcode||''); return n.length > 4 ? n.slice(0, -2) : ''; }, dis = j => { const n = normPc(j.postcode||''); return n.length > 4 ? n.slice(0, -3) : ''; };
+          const tier = g => { const ss = new Set(anchor.map(sec).filter(Boolean)), ds = new Set(anchor.map(dis).filter(Boolean)); return g.some(j=>ss.has(sec(j))) ? 0 : g.some(j=>ds.has(dis(j))) ? 1 : 2; };
+          const us = units().filter(g=>!g.some(j=>day.includes(j)) && nearMin(g, anchor) <= 25).map(g=>[g, tier(g), near(g, anchor)]).sort((p1,p2)=>p1[1]-p2[1] || p1[2]-p2[2]);
+          let added = false;
+          for(const [g] of us){ const p2 = simulate(day.concat(g)); if(p2){ day = day.concat(g); plan = p2; added = true; break; } }
+          if(!added) break;
+        }
+        plan.forEach(([j, s0])=>{ left.splice(left.indexOf(j), 1); put(j, s0, durOf(j)); });
+      } else if(!at && t === toMin(o.from) && !x.mine.length && left.length){
+        // nothing fits a clear day: a job longer than a day starts here and carries on (never in a gap)
+        left.sort((a,b)=>far(b)-far(a)); carry = {job:left.shift(), left:0}; carry.left = durOf(carry.job); runLong();
       }
       rows.forEach((r,i)=>{ const f = i ? rows[i-1].job : from0; r.drive = f && f!==r.job ? drive(f, r.job) : null; });
       if(rows.length) days.push({date:d, rows, finish:T(t), existing:x.mine.length, off:x.blocks.map(blockTxt).join(', ')});
