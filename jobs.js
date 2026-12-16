@@ -402,7 +402,7 @@ const JOBS = (()=>{
     for(let d = addDays(date, 1); leftM > 0 && d <= addDays(date, 90); d = addDays(d, 1)){
       if(!o.days.includes(String(pd(d).getDay()))) continue;
       const x = info(d); if(x.hol || x.allDay || (o.skipRounds && x.round)) continue;
-      const s0 = Math.max(toMin(o.from), x.busyTo), room = toMin(o.to) - s0; if(room < 60) continue;
+      const s0 = Math.max(toMin(o.from), x.busyTo), room = toMin(o.to) - s0; if(room < Math.min(leftM, 180)) continue;   // carry on in a decent block, not a gap at the end of a day
       const m = Math.min(leftM, room); leftM -= m;
       rows.push({job_id:j.id, account_id:j.account_id, date:d, start_time:T(up5m(s0)), duration_min:m, calendar_id:cal, price:0, extra:true, created_by_name:ME.name});
     }
