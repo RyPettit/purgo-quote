@@ -399,7 +399,7 @@ const JOBS = (()=>{
       const put = (job, s0, mins) => { const n = (parts.get(job.id)||0) + 1; parts.set(job.id, n); rows.push({job, time:T(s0), mins, part:n, extra:n>1}); t = up5m(s0 + mins); at = job; };
       // a long job carries on through the day's free stretches (around any time off)
       const runLong = () => { if(!at && carry) t = up5m(t + drive(from0, carry.job).min); while(carry && carry.left > 0){ const [ws, we] = x.windowAt(t, endM - home(carry.job)); if(we - ws < 30) break; const m = Math.min(carry.left, we - ws); put(carry.job, ws, m); carry.left -= m; } if(carry && carry.left <= 0) carry = null; };
-      if(carry){ runLong(); if(carry){ days.push({date:d, rows, finish:T(t), existing:x.mine.length}); continue; } }
+      if(carry){ runLong(); if(carry){ rows.forEach((r,i)=>{ r.drive = drive(i ? rows[i-1].job : from0, r.job); }); days.push({date:d, rows, finish:T(t), home: at ? T(up5m(t + home(at))) : '', existing:x.mine.length, off:x.blocks.map(blockTxt).join(', ')}); continue; } }
       for(;;){
         if(!left.length) break;
         if(!at){
