@@ -847,3 +847,7 @@ body.jr-open{overflow:hidden}
 .jb-pd.full{opacity:.6}
 .jb-pd.on{outline:2px solid #326986;outline-offset:-1px}
 .jb-pickf{display:flex;margin-top:6px}
+
+/* time off in the diary */
+.jb-offs{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px}
+.jb-off{display:inline-flex;align-items:center;gap:4px;font-size:.8rem;padding:3px 8px;border-radius:999px;background:var(--bg);border:1px dashed var(--line);color:var(--muted)}
