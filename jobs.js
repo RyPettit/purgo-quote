@@ -444,7 +444,10 @@ const JOBS = (()=>{
       if(plan){
         for(;;){
           const anchor = here ? day.concat([here]) : day;
-          const us = units().filter(g=>!g.some(j=>day.includes(j)) && nearMin(g, anchor) <= 25).map(g=>[g, near(g, anchor)]).sort((p1,p2)=>p1[1]-p2[1]);
+          // closest first, keeping to the same postcode sector (e.g. HU13 9), then the same district (HU13), where there's work
+          const sec = j => { const n = normPc(j.postcode||''); return n.length > 4 ? n.slice(0, -2) : ''; }, dis = j => { const n = normPc(j.postcode||''); return n.length > 4 ? n.slice(0, -3) : ''; };
+          const tier = g => { const ss = new Set(anchor.map(sec).filter(Boolean)), ds = new Set(anchor.map(dis).filter(Boolean)); return g.some(j=>ss.has(sec(j))) ? 0 : g.some(j=>ds.has(dis(j))) ? 1 : 2; };
+          const us = units().filter(g=>!g.some(j=>day.includes(j)) && nearMin(g, anchor) <= 25).map(g=>[g, tier(g), near(g, anchor)]).sort((p1,p2)=>p1[1]-p2[1] || p1[2]-p2[2]);
           let added = false;
           for(const [g] of us){ const p2 = simulate(day.concat(g)); if(p2){ day = day.concat(g); plan = p2; added = true; break; } }
           if(!added) break;
