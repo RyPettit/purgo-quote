@@ -367,7 +367,8 @@ const JOBS = (()=>{
       const bl = blocksOn(d, cal), allOff = bl.find(x=>x.all);
       const busy = bl.filter(x=>!x.all).map(x=>[x.from, x.to]);
       // earliest start from t for a job of dur minutes that misses the blocked-off time and ends by endM (or -1)
-      const fit = (t, dur, endM) => { let s0 = up5m(t), moved = true; while(moved){ moved = false; for(const [a,b] of busy) if(s0 < b && s0 + dur > a){ s0 = up5m(b); moved = true; } } return s0 + dur <= endM ? s0 : -1; };
+      // (gap: the drive to the job, allowed again when it has to wait until after the time off)
+      const fit = (t, dur, endM, gap) => { let s0 = up5m(t), moved = true; while(moved){ moved = false; for(const [a,b] of busy) if(s0 < b && s0 + dur > a){ s0 = up5m(b + (gap||0)); moved = true; } } return s0 + dur <= endM ? s0 : -1; };
       // the free stretch starting at or after t: [start, end]
       const windowAt = (t, endM) => { let s0 = t; for(const [a,b] of busy) if(s0 >= a && s0 < b) s0 = b; const nb = busy.filter(([a])=>a > s0).map(([a])=>a); return [s0, Math.min(endM, ...nb)]; };
       return {mine, hol: BANK_HOLS[d] || '', round: rdays.get(d) || '', allDay: mine.some(v=>!v.start_time), busyTo, off: allOff ? allOff.title : '', blocks: bl, fit, windowAt};
@@ -391,15 +392,16 @@ const JOBS = (()=>{
       if(x.allDay){ skipped.push([d, 'all-day booking']); continue; }
       const startM = Math.max(toMin(o.from), x.busyTo), endM = toMin(o.to);
       if(endM - startM < 30){ if(x.mine.length) skipped.push([d, 'already full']); continue; }
-      // where the day starts from: the base, or the last job already booked that day
+      // the first job starts at the day's start; after something already booked that day, allow the drive from it.
+      // Jobs can finish at the finish time (the drive back to the base comes after)
       const lastV = x.mine.filter(v=>v.start_time).sort((a,b)=>toMin(a.start_time)-toMin(b.start_time)).pop();
-      const from0 = lastV && lastV.jobs ? lastV.jobs : BASE_PT;
-      const home = j => drive(j, BASE_PT).min;   // time to drive back to the base at the end of the day
+      const from0 = lastV && lastV.jobs ? lastV.jobs : null;
+      const home = () => 0;
       const rows = []; let t = startM, at = null;
       const put = (job, s0, mins) => { const n = (parts.get(job.id)||0) + 1; parts.set(job.id, n); rows.push({job, time:T(s0), mins, part:n, extra:n>1}); t = up5m(s0 + mins); at = job; };
       // a long job carries on through the day's free stretches (around any time off)
-      const runLong = () => { if(!at && carry) t = up5m(t + drive(from0, carry.job).min); while(carry && carry.left > 0){ const [ws, we] = x.windowAt(t, endM - home(carry.job)); if(we - ws < 30) break; const m = Math.min(carry.left, we - ws); put(carry.job, ws, m); carry.left -= m; } if(carry && carry.left <= 0) carry = null; };
-      if(carry){ runLong(); if(carry){ rows.forEach((r,i)=>{ r.drive = drive(i ? rows[i-1].job : from0, r.job); }); days.push({date:d, rows, finish:T(t), home: at ? T(up5m(t + home(at))) : '', existing:x.mine.length, off:x.blocks.map(blockTxt).join(', ')}); continue; } }
+      const runLong = () => { if(!at && carry && from0) t = up5m(t + drive(from0, carry.job).min); while(carry && carry.left > 0){ let [ws, we] = x.windowAt(t, endM - home(carry.job)); if(ws > t && at) ws = up5m(ws + drive(BASE_PT, carry.job).min); if(we - ws < 30) break; const m = Math.min(carry.left, we - ws); put(carry.job, ws, m); carry.left -= m; } if(carry && carry.left <= 0) carry = null; };
+      if(carry){ runLong(); if(carry){ rows.forEach((r,i)=>{ const f = i ? rows[i-1].job : from0; r.drive = f && f!==r.job ? drive(f, r.job) : null; }); days.push({date:d, rows, finish:T(t), existing:x.mine.length, off:x.blocks.map(blockTxt).join(', ')}); continue; } }
       for(;;){
         if(!left.length) break;
         if(!at){
@@ -407,20 +409,20 @@ const JOBS = (()=>{
           // left of the day only starts at the beginning of a clear day (then carries on the next days):
           // it never fills a gap, which is left for ad hoc work
           left.sort((a,b)=>far(b)-far(a));
-          const at0 = j => up5m(t + drive(from0, j).min), end0 = j => endM - home(j);
-          const i = left.findIndex(j=>x.fit(at0(j), durOf(j), end0(j)) >= 0);
-          if(i >= 0){ const j = left.splice(i,1)[0]; put(j, x.fit(at0(j), durOf(j), end0(j)), durOf(j)); continue; }
+          const at0 = j => from0 ? up5m(t + drive(from0, j).min) : t, end0 = j => endM - home(j), gap0 = j => drive(from0 || BASE_PT, j).min;
+          const i = left.findIndex(j=>x.fit(at0(j), durOf(j), end0(j), gap0(j)) >= 0);
+          if(i >= 0){ const j = left.splice(i,1)[0]; put(j, x.fit(at0(j), durOf(j), end0(j), gap0(j)), durOf(j)); continue; }
           if(t === toMin(o.from) && !x.mine.length){ carry = {job:left.shift(), left:0}; carry.left = durOf(carry.job); runLong(); }
           break;
         }
         // then the nearest job that still fits (within about 25 minutes' drive), driving from the last one
         let bi = -1, bd = 1e9;
-        left.forEach((j,i)=>{ const dd = drive(at, j).min; if(dd <= 25 && dd < bd && x.fit(up5m(t + dd), durOf(j), endM - home(j)) >= 0){ bd = dd; bi = i; } });
+        left.forEach((j,i)=>{ const dd = drive(at, j).min; if(dd <= 25 && dd < bd && x.fit(up5m(t + dd), durOf(j), endM - home(j), dd) >= 0){ bd = dd; bi = i; } });
         if(bi < 0) break;   // the rest of the day is left free for ad hoc work
-        const j = left.splice(bi, 1)[0]; put(j, x.fit(up5m(t + drive(at, j).min), durOf(j), endM - home(j)), durOf(j));
+        const j = left.splice(bi, 1)[0]; put(j, x.fit(up5m(t + drive(at, j).min), durOf(j), endM - home(j), drive(at, j).min), durOf(j));
       }
-      rows.forEach((r,i)=>{ r.drive = drive(i ? rows[i-1].job : from0, r.job); });
-      if(rows.length) days.push({date:d, rows, finish:T(t), home: at ? T(up5m(t + home(at))) : '', existing:x.mine.length, off:x.blocks.map(blockTxt).join(', ')});
+      rows.forEach((r,i)=>{ const f = i ? rows[i-1].job : from0; r.drive = f && f!==r.job ? drive(f, r.job) : null; });
+      if(rows.length) days.push({date:d, rows, finish:T(t), existing:x.mine.length, off:x.blocks.map(blockTxt).join(', ')});
     }
     days.forEach(d=> d.rows.forEach(r=> r.of = parts.get(r.job.id)));
     if(carry) left.push(carry.job);
@@ -439,13 +441,13 @@ const JOBS = (()=>{
     const rows = []; let leftM = dur;
     const add = (d, s0, m) => rows.push({job_id:j.id, account_id:j.account_id, date:d, start_time:T(s0), duration_min:m, calendar_id:cal, price:rows.length ? 0 : j.price, extra:rows.length > 0, created_by_name:ME.name});
     // the first day from the time chosen, through its free stretches
-    { let t = startM; while(leftM > 0){ const [ws, we] = x0.windowAt(t, endM); if(we - ws < 30) break; const m = Math.min(leftM, we - ws); add(date, ws, m); leftM -= m; t = we; } }
+    { let t = startM; while(leftM > 0){ let [ws, we] = x0.windowAt(t, endM); if(ws > t) ws = up5m(ws + drive(BASE_PT, j).min); if(we - ws < 30) break; const m = Math.min(leftM, we - ws); add(date, ws, m); leftM -= m; t = we; } }
     for(let d = addDays(date, 1); leftM > 0 && d <= addDays(date, 90); d = addDays(d, 1)){
       if(!o.days.includes(String(pd(d).getDay()))) continue;
       const x = info(d); if(x.hol || x.off || x.allDay || (o.skipRounds && x.round)) continue;
-      let t = x.busyTo ? Math.max(toMin(o.from), x.busyTo) : up5m(toMin(o.from) + drive(BASE_PT, j).min);
+      let t = Math.max(toMin(o.from), x.busyTo);
       const [fs, fe] = x.windowAt(t, endM); if(fe - fs < Math.min(leftM, 180)) continue;   // carry on in a decent block, not a gap
-      while(leftM > 0){ const [ws, we] = x.windowAt(t, endM); if(we - ws < 30) break; const m = Math.min(leftM, we - ws); add(d, ws, m); leftM -= m; t = we; }
+      const t1 = t; while(leftM > 0){ let [ws, we] = x.windowAt(t, endM); if(ws > t && t > t1) ws = up5m(ws + drive(BASE_PT, j).min); if(we - ws < 30) break; const m = Math.min(leftM, we - ws); add(d, ws, m); leftM -= m; t = we; }
     }
     if(!rows.length) return book([j], date, cal, start);
     const {error} = await sb.from('visits').insert(rows);
@@ -457,7 +459,7 @@ const JOBS = (()=>{
     const o = spread, P = o.plan;
     const mins = selJobs.reduce((s,j)=>s+(j.duration_min||30),0);
     return `<section class="card" id="spBox"><h2>Spread ${selJobs.length} job${selJobs.length===1?'':'s'} over days</h2>
-      <p class="hint">Fills the calendar's free days from the start date, grouping jobs by area and booking each day in driving order. The day starts at the base, allows the drive to each job, and finishes back at the base by the finish time. ${fmtHrs(mins/60)} of work on site before driving.</p>
+      <p class="hint">Fills the calendar's free days from the start date, grouping jobs by area and booking each day in driving order. The first job starts at the day's start; each job after it allows the drive from the last one (and after any time off); jobs finish by the finish time. ${fmtHrs(mins/60)} of work on site before driving.</p>
       <div class="fields" style="margin-top:8px">
         <label class="f">Start from<input type="date" id="spStart" value="${o.start}"></label>
         <label class="f">Calendar<select id="spCal">${calOpts(o.cal)}</select></label>
@@ -469,7 +471,7 @@ const JOBS = (()=>{
       <div class="vb-actions" style="margin-top:8px"><button class="btn" type="button" id="spCancel">Close</button><button class="btn ${P?'':'pri'}" type="button" id="spPlan">${P?'Plan again':'Plan the days'}</button>${P && P.days.length ? `<button class="btn pri" type="button" id="spBook">Book ${new Set(P.days.flatMap(d=>d.rows.map(r=>r.job.id))).size} jobs on ${P.days.length} day${P.days.length===1?'':'s'}</button>` : ''}</div>
       ${P ? `<div style="margin-top:12px">
         ${P.left.length ? `<p class="note w">${P.left.length} job${P.left.length===1?'':'s'} didn't fit in the next 6 months with these settings.</p>` : ''}
-        ${P.days.map(d=>`<div class="jb-grp"><div class="jb-dh"><b>${fmtDay(d.date)}</b><small>${d.rows.length} job${d.rows.length===1?'':'s'} · ${d.rows[0].time}–${d.finish}${d.home?` · back at base ${d.home}`:''} · ${gbp(d.rows.reduce((s,r)=>s+(r.extra?0:+r.job.price||0),0))}${d.existing?` · after ${d.existing} already booked`:''}${d.off?` · ⛔ ${esc(d.off)}`:''}</small></div>
+        ${P.days.map(d=>`<div class="jb-grp"><div class="jb-dh"><b>${fmtDay(d.date)}</b><small>${d.rows.length} job${d.rows.length===1?'':'s'} · ${d.rows[0].time}–${d.finish} · ${gbp(d.rows.reduce((s,r)=>s+(r.extra?0:+r.job.price||0),0))}${d.existing?` · after ${d.existing} already booked`:''}${d.off?` · ⛔ ${esc(d.off)}`:''}</small></div>
           ${d.rows.map(r=>`<div class="jb-j"><span class="m"><b>${r.time} · ${esc(r.job.title || r.job.line || (r.job.accounts||{}).name || '')}${r.of>1?` <span class="jb-rtag">Day ${r.part} of ${r.of}</span>`:''}</b><small>${r.drive ? `🚐 ${r.drive.min} min drive · ` : ''}${esc((r.job.accounts||{}).name||'')} · ${esc(where(r.job))} · ${fmtHrs(r.mins/60)}${r.of>1?` here, ${fmtHrs((r.job.duration_min||30)/60)} in all`:''}</small></span><span class="v">${r.extra?'<small>same job</small>':gbp(+r.job.price||0)}</span></div>`).join('')}</div>`).join('')}
         ${P.skipped.length ? `<p class="hint">Skipped: ${P.skipped.map(([d,w])=>`${fmtDay(d)} (${esc(w)})`).join(', ')}</p>` : ''}
       </div>` : ''}
@@ -519,8 +521,8 @@ const JOBS = (()=>{
       const wd = pd(d).getDay(); if(wd===0 || wd===6) continue;
       const x = info(d), mine = x.mine;
       const nearest = mine.length && job.postcode ? Math.min(...mine.map(v=>drive(v.jobs||{}, job).min)) : null;
-      const freeM0 = mine.length ? Math.max(toMin(startOfDay), x.busyTo + (nearest || 0)) : up5m(toMin(startOfDay) + (job.postcode ? drive(BASE_PT, job).min : 0));
-      const fs = x.fit(freeM0, dur > dayLen ? 30 : dur, toMin(endOfDay));
+      const freeM0 = mine.length ? Math.max(toMin(startOfDay), x.busyTo + (nearest || 0)) : toMin(startOfDay);
+      const fs = x.fit(freeM0, dur > dayLen ? 30 : dur, toMin(endOfDay), job.postcode ? drive(BASE_PT, job).min : 0);
       const freeM = fs >= 0 ? fs : freeM0;
       const room = fs >= 0 ? (()=>{ const [ws, we] = x.windowAt(freeM, toMin(endOfDay)); return we - ws; })() : 0;
       // a job longer than the day starts here and carries on over the next working days
