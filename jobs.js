@@ -309,6 +309,8 @@ const JOBS = (()=>{
      that calendar (and days with an all-day booking). On other days it starts after anything already
      booked. Jobs are grouped by area: each day starts from the furthest job left from the base and adds
      the nearest jobs to it while they fit, then they're put in driving order from the base. */
+  // England & Wales bank holidays: never offered as free days or used by the planner
+  const BANK_HOLS = {'2026-12-25':'Christmas Day','2026-12-28':'Boxing Day (substitute)','2027-01-01':"New Year's Day",'2027-03-26':'Good Friday','2027-03-29':'Easter Monday','2027-05-03':'Early May bank holiday','2027-05-31':'Spring bank holiday','2027-08-30':'Summer bank holiday','2027-12-27':'Christmas Day (substitute)','2027-12-28':'Boxing Day (substitute)','2028-01-03':"New Year's Day (substitute)",'2028-04-14':'Good Friday','2028-04-17':'Easter Monday','2028-05-01':'Early May bank holiday','2028-05-29':'Spring bank holiday','2028-08-28':'Summer bank holiday','2028-12-25':'Christmas Day','2028-12-26':'Boxing Day'};
   const WD = [['1','Mon'],['2','Tue'],['3','Wed'],['4','Thu'],['5','Fri'],['6','Sat'],['0','Sun']];
   function nextWorkday(){ let d = addDays(today(), 1); while([0,6].includes(pd(d).getDay())) d = addDays(d, 1); return d; }
   const spreadDefaults = () => ({start: nextWorkday(), cal: (defCal()||{}).id || '', days: ['1','2','3','4','5'], from: '08:30', to: '16:30', skipRounds: true, plan: null});
@@ -331,6 +333,7 @@ const JOBS = (()=>{
     const far = j => drive(BASE_PT, j).min;
     for(let d = o.start; left.length && d <= end; d = addDays(d, 1)){
       if(!o.days.includes(String(pd(d).getDay()))) continue;
+      if(BANK_HOLS[d]){ skipped.push([d, BANK_HOLS[d]]); continue; }
       if(o.skipRounds && rdays.has(d)){ const r = roundDates.find(x=>x.date===d && (x.calendar_id || (defCal()||{}).id)===o.cal); skipped.push([d, `${r ? ((rounds.find(x=>x.id===r.round_id)||{}).name||'') + ' round' : 'round'} day`]); continue; }
       const mine = (data||[]).filter(v=>v.date===d && v.status!=='skipped');
       if(mine.some(v=>!v.start_time)){ skipped.push([d, 'all-day booking']); continue; }
@@ -427,8 +430,9 @@ const JOBS = (()=>{
       const busyTo = mine.filter(v=>v.start_time).reduce((m,v)=>Math.max(m, toMin(v.start_time) + (v.duration_min||30)), 0);
       const nearest = mine.length && job.postcode ? Math.min(...mine.map(v=>drive(v.jobs||{}, job).min)) : null;
       const freeM = Math.max(toMin(startOfDay), busyTo + (nearest || 0));
-      const fits = !round && !allDay && freeM + dur <= toMin(endOfDay);
-      days.push({d, mine:mine.length, round, allDay, freeM, nearest, fits, busyTo});
+      const hol = BANK_HOLS[d] || '';
+      const fits = !hol && !round && !allDay && freeM + dur <= toMin(endOfDay);
+      days.push({d, mine:mine.length, round, allDay, freeM, nearest, fits, busyTo, hol});
     }
     // best fits: free days that already have work nearby, then empty days
     const ranked = days.filter(x=>x.fits).sort((a,b)=> (a.nearest===null) - (b.nearest===null) || (a.nearest||0)-(b.nearest||0) || a.d.localeCompare(b.d));
@@ -438,9 +442,9 @@ const JOBS = (()=>{
     host.innerHTML = `<div class="jb-pick">
       <div class="jb-pickh"><b>${esc(calName(cal)||'Diary')} · next 4 weeks</b><small class="hint">${fmtHrs(dur/60)} job${job.postcode?' · '+esc(job.postcode):''}. Tap a day to pick it.</small></div>
       <div class="jb-pickg">${days.map(x=>{
-        const why = x.round ? `${esc(x.round)} round` : x.allDay ? 'All-day booking' : !x.fits ? 'Full' : x.mine ? `${x.mine} booked · free from ${t(up5m(x.freeM))}` : 'Free all day';
+        const why = x.hol ? esc(x.hol) : x.round ? `${esc(x.round)} round` : x.allDay ? 'All-day booking' : !x.fits ? 'Full' : x.mine ? `${x.mine} booked · free from ${t(up5m(x.freeM))}` : 'Free all day';
         const near = x.nearest!==null && !x.round ? `<small>${x.nearest<=5?'Same area':`≈ ${x.nearest} min from a job that day`}</small>` : '';
-        return `<button type="button" class="jb-pd ${x.round?'rnd':''} ${!x.fits?'full':''} ${best.has(x.d)?'best':''} ${cur===x.d?'on':''}" data-pd="${x.d}" data-pt="${x.fits ? t(up5m(x.freeM)) : ''}">
+        return `<button type="button" class="jb-pd ${x.round||x.hol?'rnd':''} ${!x.fits?'full':''} ${best.has(x.d)?'best':''} ${cur===x.d?'on':''}" data-pd="${x.d}" data-pt="${x.fits ? t(up5m(x.freeM)) : ''}">
           <b>${fmtDay(x.d)}</b><small>${why}</small>${near}${best.has(x.d)?'<i>Good fit</i>':''}</button>`; }).join('')}</div>
       <div class="jb-pickf"><button class="linkbtn" type="button" data-pnav="-1" ${from<=addDays(today(),1)?'hidden':''}>‹ Earlier</button><span style="flex:1"></span><button class="linkbtn" type="button" data-pnav="1">Later ›</button></div></div>`;
     host.querySelectorAll('[data-pd]').forEach(b=> b.onclick = ()=>{ o.pick(b.dataset.pd, b.dataset.pt); host.querySelectorAll('[data-pd]').forEach(x=>x.classList.toggle('on', x===b)); });
