@@ -365,21 +365,19 @@ const JOBS = (()=>{
       for(;;){
         if(!left.length) break;
         if(!at){
-          // start the day with the furthest job left from the base; a job longer than the day carries on tomorrow
+          // start the day with the furthest job left from the base that fits. A job that won't fit in what's
+          // left of the day only starts at the beginning of a clear day (then carries on the next days):
+          // it never fills a gap, which is left for ad hoc work
           left.sort((a,b)=>far(b)-far(a));
-          const j = left.shift(), room = endM - t;
-          if(durOf(j) > room){ put(j, room); carry = {job:j, left:durOf(j) - room}; break; }
-          put(j, durOf(j)); continue;
+          const room = endM - t, i = left.findIndex(j=>durOf(j) <= room);
+          if(i >= 0){ const j = left.splice(i,1)[0]; put(j, durOf(j)); continue; }
+          if(t === toMin(o.from) && !x.mine.length){ const j = left.shift(); put(j, room); carry = {job:j, left:durOf(j) - room}; }
+          break;
         }
         // then the nearest job that still fits (within about 25 minutes' drive), driving from the last one
         let bi = -1, bd = 1e9;
         left.forEach((j,i)=>{ const dd = drive(at, j).min; if(dd <= 25 && dd < bd && up5m(t + dd) + durOf(j) <= endM){ bd = dd; bi = i; } });
-        if(bi < 0){
-          // nothing fits: with at least 2 hours left, start a job that's longer than a whole day anyway
-          const room = endM - t, big = left.map((j,i)=>[j,i]).filter(([j])=>durOf(j) > dayLen && drive(at, j).min <= 25).sort((a,b)=>drive(at,a[0]).min - drive(at,b[0]).min)[0];
-          if(big && room - drive(at, big[0]).min >= 120){ const j = big[0]; left.splice(big[1], 1); t = up5m(t + drive(at, j).min); const m = endM - t; put(j, m); carry = {job:j, left:durOf(j) - m}; }
-          break;
-        }
+        if(bi < 0) break;   // the rest of the day is left free for ad hoc work
         const j = left.splice(bi, 1)[0]; t = up5m(t + drive(at, j).min); put(j, durOf(j));
       }
       if(rows.length) days.push({date:d, rows, finish:T(t), existing:x.mine.length});
@@ -481,7 +479,7 @@ const JOBS = (()=>{
       const room = toMin(endOfDay) - freeM;
       // a job longer than the day starts here and carries on over the next working days
       const multi = dur > room ? 1 + Math.ceil((dur - room) / dayLen) : 1;
-      const fits = !x.hol && !x.round && !x.allDay && (dur <= room || (dur > dayLen && room >= 120));
+      const fits = !x.hol && !x.round && !x.allDay && (dur <= room || (!mine.length && room >= dayLen));
       days.push({d, mine:mine.length, round:x.round, allDay:x.allDay, freeM, nearest, fits, hol:x.hol, multi});
     }
     // best fits: free days that already have work nearby, then empty days
@@ -492,7 +490,7 @@ const JOBS = (()=>{
     host.innerHTML = `<div class="jb-pick">
       <div class="jb-pickh"><b>${esc(calName(cal)||'Diary')} · next 4 weeks</b><small class="hint">${fmtHrs(dur/60)} job${job.postcode?' · '+esc(job.postcode):''}. Tap a day to pick it.${dur > dayLen ? ' Longer than a day, so it carries on over the next working days (skipping rounds and bank holidays).' : ''}</small></div>
       <div class="jb-pickg">${days.map(x=>{
-        const why = (x.hol ? esc(x.hol) : x.round ? `${esc(x.round)} round` : x.allDay ? 'All-day booking' : !x.fits ? 'Full' : x.mine ? `${x.mine} booked · free from ${t(up5m(x.freeM))}` : 'Free all day') + (x.fits && x.multi>1 ? ` · runs over ${x.multi} days` : '');
+        const why = (x.hol ? esc(x.hol) : x.round ? `${esc(x.round)} round` : x.allDay ? 'All-day booking' : !x.fits ? (x.mine ? 'Not enough time left' : 'Full') : x.mine ? `${x.mine} booked · free from ${t(up5m(x.freeM))}` : 'Free all day') + (x.fits && x.multi>1 ? ` · runs over ${x.multi} days` : '');
         const near = x.nearest!==null && !x.round ? `<small>${x.nearest<=5?'Same area':`≈ ${x.nearest} min from a job that day`}</small>` : '';
         return `<button type="button" class="jb-pd ${x.round||x.hol?'rnd':''} ${!x.fits?'full':''} ${best.has(x.d)?'best':''} ${cur===x.d?'on':''}" data-pd="${x.d}" data-pt="${x.fits ? t(up5m(x.freeM)) : ''}">
           <b>${fmtDay(x.d)}</b><small>${why}</small>${near}${best.has(x.d)?'<i>Good fit</i>':''}</button>`; }).join('')}</div>
