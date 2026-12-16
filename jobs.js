@@ -57,6 +57,7 @@ const JOBS = (()=>{
   let cals = [], rounds = [], jobs = [], roundDates = [], booked = new Map(), loaded = false, err = '';
   let sub = 'week', week = monday(today()), calF = '', q = '', showEnded = false, horizon = 14;
   let visits = [], openRound = null, roundForm = false, sel = new Set(), moving = null, addDay = null, addLast = null;
+  let spread = null;   // the 'spread over days' planner on To book: settings, and the plan once made
 
   async function loadBase(){
     const [c, r, j, b, rd] = await Promise.all([
@@ -282,7 +283,8 @@ const JOBS = (()=>{
         <label class="f">Start time<input type="time" id="bkTime" value="08:30"></label>
         <label class="f">Calendar<select id="bkCal">${calOpts((defCal()||{}).id, 'Each job\'s own calendar')}</select></label>
       </div><p class="hint">Booked in the order shown: each job's length, then the drive to the next (estimated from the postcodes). Clear the start time to book them as all-day.</p>
-      <div class="vb-actions"><button class="btn" type="button" id="bkClear">Clear</button><button class="btn pri" type="button" id="bkGo">Book</button></div></section>` : ''}`;
+      <div class="vb-actions"><button class="btn" type="button" id="bkClear">Clear</button><button class="btn" type="button" id="spOpen">Spread over days…</button><button class="btn pri" type="button" id="bkGo">Book on one day</button></div></section>` : ''}
+    ${selJobs.length && spread ? spreadHTML(selJobs) : ''}`;
   }
   function wireDue(){
     $('dueH').onchange = e=>{ horizon = +e.target.value; render(); };
@@ -297,8 +299,111 @@ const JOBS = (()=>{
         try{ const n = await book(order.filter(Boolean), date, $('bkCal').value, $('bkTime').value); flash(`Booked ${n} on ${fmtDay(date)}`); sel.clear(); }catch(e){ flash('Could not book: ' + e.message); }
         await loadBase(); render();
       };
+      $('spOpen').onclick = ()=>{ spread = spread ? null : spreadDefaults(); render(); if(spread) setTimeout(()=>{ const e = $('spBox'); if(e) e.scrollIntoView({behavior:'smooth', block:'start'}); }, 50); };
     }
+    if($('spBox')) wireSpread();
   }
+
+  /* ---------- Spread over days: fill a calendar's free days with the selected jobs ----------
+     Goes day by day from the start date, on the working days ticked, skipping days with a round on
+     that calendar (and days with an all-day booking). On other days it starts after anything already
+     booked. Jobs are grouped by area: each day starts from the furthest job left from the base and adds
+     the nearest jobs to it while they fit, then they're put in driving order from the base. */
+  const WD = [['1','Mon'],['2','Tue'],['3','Wed'],['4','Thu'],['5','Fri'],['6','Sat'],['0','Sun']];
+  function nextWorkday(){ let d = addDays(today(), 1); while([0,6].includes(pd(d).getDay())) d = addDays(d, 1); return d; }
+  const spreadDefaults = () => ({start: nextWorkday(), cal: (defCal()||{}).id || '', days: ['1','2','3','4','5'], from: '08:30', to: '16:30', skipRounds: true, plan: null});
+  const toMin = t => { const [h,m] = String(t).split(':').map(Number); return h*60 + (m||0); };
+  const BASE_PT = {postcode: (typeof BASE!=='undefined' && (BASE.name.match(/[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}/i)||[])[0]) || 'HU4 7BJ'};
+  // driving order from the base (nearest next), and how long the day takes from its start
+  function route(list){
+    const left = list.slice(), out = []; let at = BASE_PT;
+    while(left.length){ let bi = 0, bd = 1e9; left.forEach((j,i)=>{ const d = drive(at, j).min; if(d < bd){ bd = d; bi = i; } }); at = left[bi]; out.push(left.splice(bi,1)[0]); }
+    let mins = 0; out.forEach((j,i)=>{ mins += (j.duration_min||30) + (i ? drive(out[i-1], j).min : 0); });
+    return {order: out, mins};
+  }
+  async function makePlan(list, o){
+    const end = addDays(o.start, 180);
+    const {data, error} = await sb.from('visits').select('date,start_time,duration_min,round_date_id,calendar_id,status').eq('calendar_id', o.cal).gte('date', o.start).lte('date', end).neq('status','cancelled').limit(5000);
+    if(error) throw error;
+    const rdays = new Set(roundDates.filter(d=>(d.calendar_id || (defCal()||{}).id)===o.cal && d.status!=='cancelled').map(d=>d.date));
+    (data||[]).forEach(v=>{ if(v.round_date_id) rdays.add(v.date); });
+    const left = list.slice(), days = [], skipped = [];
+    const far = j => drive(BASE_PT, j).min;
+    for(let d = o.start; left.length && d <= end; d = addDays(d, 1)){
+      if(!o.days.includes(String(pd(d).getDay()))) continue;
+      if(o.skipRounds && rdays.has(d)){ const r = roundDates.find(x=>x.date===d && (x.calendar_id || (defCal()||{}).id)===o.cal); skipped.push([d, `${r ? ((rounds.find(x=>x.id===r.round_id)||{}).name||'') + ' round' : 'round'} day`]); continue; }
+      const mine = (data||[]).filter(v=>v.date===d && v.status!=='skipped');
+      if(mine.some(v=>!v.start_time)){ skipped.push([d, 'all-day booking']); continue; }
+      const startM = Math.max(toMin(o.from), ...mine.map(v=>toMin(v.start_time) + (v.duration_min||30)));
+      const room = toMin(o.to) - startM;
+      if(room < 30){ if(mine.length) skipped.push([d, 'already full']); continue; }
+      // seed with the furthest job left, then add the nearest to the day's jobs while they still fit
+      left.sort((a,b)=>far(b)-far(a));
+      let day = [left.shift()];
+      for(;;){
+        let bi = -1, bd = 1e9;
+        left.forEach((j,i)=>{ const dd = Math.min(...day.map(x=>drive(x, j).min)); if(dd < bd){ bd = dd; bi = i; } });
+        if(bi < 0) break;
+        const tryDay = day.concat([left[bi]]);
+        if(route(tryDay).mins > room) break;
+        day = tryDay; left.splice(bi, 1);
+      }
+      const r = route(day);
+      let t = up5(`${pad(Math.floor(startM/60))}:${pad(startM%60)}`);
+      const rows = r.order.map((j,i)=>{ if(i) t = up5(addMin(t, (r.order[i-1].duration_min||30) + drive(r.order[i-1], j).min)); return {job:j, time:t}; });
+      days.push({date:d, rows, finish: addMin(rows[rows.length-1].time, rows[rows.length-1].job.duration_min||30), over: r.mins > room, existing: mine.length});
+    }
+    return {days, skipped, left};
+  }
+  function spreadHTML(selJobs){
+    const o = spread, P = o.plan;
+    const mins = selJobs.reduce((s,j)=>s+(j.duration_min||30),0);
+    return `<section class="card" id="spBox"><h2>Spread ${selJobs.length} job${selJobs.length===1?'':'s'} over days</h2>
+      <p class="hint">Fills the calendar's free days from the start date, grouping jobs by area and booking each day in driving order. ${fmtHrs(mins/60)} of work on site before driving.</p>
+      <div class="fields" style="margin-top:8px">
+        <label class="f">Start from<input type="date" id="spStart" value="${o.start}"></label>
+        <label class="f">Calendar<select id="spCal">${calOpts(o.cal)}</select></label>
+        <label class="f">Day starts<input type="time" id="spFrom" value="${o.from}"></label>
+        <label class="f">Finish by<input type="time" id="spTo" value="${o.to}"></label>
+      </div>
+      <div class="jb-weekbar" style="flex-wrap:wrap;margin-top:6px"><span>Working days</span>${WD.map(([v,l])=>`<label class="hint" style="margin:0 6px 0 0"><input type="checkbox" data-spday="${v}" ${o.days.includes(v)?'checked':''}> ${l}</label>`).join('')}
+        <label class="hint" style="margin:0"><input type="checkbox" id="spRounds" ${o.skipRounds?'checked':''}> Skip round days</label></div>
+      <div class="vb-actions" style="margin-top:8px"><button class="btn" type="button" id="spCancel">Close</button><button class="btn ${P?'':'pri'}" type="button" id="spPlan">${P?'Plan again':'Plan the days'}</button>${P && P.days.length ? `<button class="btn pri" type="button" id="spBook">Book ${P.days.reduce((s,d)=>s+d.rows.length,0)} jobs on ${P.days.length} day${P.days.length===1?'':'s'}</button>` : ''}</div>
+      ${P ? `<div style="margin-top:12px">
+        ${P.left.length ? `<p class="note w">${P.left.length} job${P.left.length===1?'':'s'} didn't fit in the next 6 months with these settings.</p>` : ''}
+        ${P.days.map(d=>`<div class="jb-grp"><div class="jb-dh"><b>${fmtDay(d.date)}</b><small>${d.rows.length} job${d.rows.length===1?'':'s'} · ${d.rows[0].time}–${d.finish} · ${gbp(d.rows.reduce((s,r)=>s+(+r.job.price||0),0))}${d.existing?` · after ${d.existing} already booked`:''}${d.over?' · <span class="jb-od">runs over</span>':''}</small></div>
+          ${d.rows.map(r=>`<div class="jb-j"><span class="m"><b>${r.time} · ${esc(r.job.title || r.job.line || (r.job.accounts||{}).name || '')}</b><small>${esc((r.job.accounts||{}).name||'')} · ${esc(where(r.job))} · ${fmtHrs((r.job.duration_min||30)/60)}</small></span><span class="v">${gbp(+r.job.price||0)}</span></div>`).join('')}</div>`).join('')}
+        ${P.skipped.length ? `<p class="hint">Skipped: ${P.skipped.map(([d,w])=>`${fmtDay(d)} (${esc(w)})`).join(', ')}</p>` : ''}
+      </div>` : ''}
+    </section>`;
+  }
+  function wireSpread(){
+    const read = () => { spread.start = $('spStart').value || spread.start; spread.cal = $('spCal').value; spread.from = $('spFrom').value || '08:30'; spread.to = $('spTo').value || '16:30';
+      spread.days = [...root().querySelectorAll('[data-spday]')].filter(c=>c.checked).map(c=>c.dataset.spday); spread.skipRounds = $('spRounds').checked; };
+    root().querySelectorAll('#spBox input, #spBox select').forEach(e=> e.onchange = ()=>{ read(); spread.plan = null; render(); });
+    $('spCancel').onclick = ()=>{ spread = null; render(); };
+    $('spPlan').onclick = async ()=>{
+      read();
+      if(!spread.days.length){ flash('Tick at least one working day'); return; }
+      if(toMin(spread.to) - toMin(spread.from) < 60){ flash('Leave at least an hour in the day'); return; }
+      $('spPlan').disabled = true; $('spPlan').textContent = 'Planning…';
+      try{ spread.plan = await makePlan(dueJobs().filter(j=>sel.has(j.id)), spread); }catch(e){ flash('Could not plan: ' + (e.message||e)); }
+      render();
+    };
+    const bk = $('spBook'); if(bk) bk.onclick = async ()=>{
+      const P = spread.plan, cal = spread.cal;
+      bk.disabled = true; bk.textContent = 'Booking…';
+      const rows = []; P.days.forEach(d=> d.rows.forEach(r=> rows.push({job_id:r.job.id, account_id:r.job.account_id, date:d.date, start_time:r.time, duration_min:r.job.duration_min||30, calendar_id:cal || r.job.calendar_id || (defCal()||{}).id || null, price:r.job.price, extra:false, created_by_name:ME.name})));
+      const {error} = await sb.from('visits').insert(rows);
+      if(error){ flash('Could not book: ' + error.message); bk.disabled = false; bk.textContent = 'Try again'; return; }
+      kick();
+      flash(`Booked ${rows.length} on ${P.days.length} day${P.days.length===1?'':'s'}, ${fmtDay(P.days[0].date)} to ${fmtDay(P.days[P.days.length-1].date)}`);
+      sel.clear(); spread = null; week = monday(P.days[0].date); sub = 'week';
+      await refresh();
+    };
+  }
+  // open To book with these jobs ticked and the planner open (from a portfolio's Accepted work)
+  function planFor(ids){ sel = new Set(ids); spread = spreadDefaults(); sub = 'due'; horizon = 56; if(typeof show==='function') show('jobs'); }
 
   /* ---------- Rounds ---------- */
   // A round has a next date and repeats every N weeks from it. The Portal keeps about 6 months of round
@@ -939,7 +1044,7 @@ const JOBS = (()=>{
   function startForProperty(accId, p){ pendingProp = {acc:accId, p}; }
   function resetAccount(){ acc = {editing:null, prefill:null, bookFor:null}; moving = null; }
 
-  return {onShow, refresh, loadAccount, accountHTML, wireAccount, startFromQuote, startForProperty, resetAccount, kick, report, showSheet, sheetMats,
+  return {onShow, refresh, planFor, loadAccount, accountHTML, wireAccount, startFromQuote, startForProperty, resetAccount, kick, report, showSheet, sheetMats,
     reset:()=>{ loaded = false; cals = []; rounds = []; jobs = []; visits = []; openRound = null; sel.clear(); }};
 })();
 if(typeof ME!=='undefined' && ME && !document.getElementById('view-jobs').hidden) JOBS.onShow();
