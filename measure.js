@@ -233,16 +233,38 @@ const MEASURE = (()=>{
   // fallback when the AI gives no pitch for a section: flat coverings are flat, everything else standard
   function guessPitch(s){ const c = s && (s.covering || s.roof_covering); return c==='flat' ? 'flat' : 'std'; }
 
+  // Google's address lookup, tried up to 3 times when Google has a passing fault (it says "may succeed if you try again").
+  // With fallback, a UK postcode in the address is looked up on postcodes.io if Google still fails: the map goes to the
+  // postcode (an approximate spot, marked APPROXIMATE) so it never stops a quote. Same shape as Google's {results}.
+  const PC_RE = /\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b/i;
+  async function geocode(q, opt = {}){
+    await loadGoogle();
+    const g = geocoder || new google.maps.Geocoder();
+    let err = null;
+    for(let i = 0; i < 3; i++){
+      try{ return await g.geocode({address:q, region:'gb'}); }
+      catch(e){ err = e; if(/ZERO_RESULTS|REQUEST_DENIED|INVALID_REQUEST/.test(String(e.code||e.message||e))) break;
+        await new Promise(r=>setTimeout(r, 700 * (i + 1))); }
+    }
+    const m = opt.fallback && String(q).match(PC_RE);
+    if(m){
+      try{
+        const r = await fetch('https://api.postcodes.io/postcodes/' + encodeURIComponent(m[1] + ' ' + m[2])).then(x=>x.json());
+        if(r && r.status===200 && r.result) return {results:[{geometry:{location:new google.maps.LatLng(r.result.latitude, r.result.longitude), location_type:'APPROXIMATE'}, types:['postal_code'], approx:true}]};
+      }catch(_){ /* fall through to Google's error */ }
+    }
+    throw err || new Error('Address not found');
+  }
   async function find(){
     const q = el('mAddr').value.trim();
     if(!q) return;
     try{
       await ensureMap();
-      const {results} = await geocoder.geocode({address:q, region:'gb'});
+      const {results} = await geocode(q, {fallback:true});
       if(!results || !results.length) throw new Error('Address not found');
-      gmap.setCenter(results[0].geometry.location); gmap.setZoom(20);
-      status('Drag the map so the property sits under the cross, then measure.', '');
-    }catch(e){ status('Could not find that address: ' + (e.message||e) + '. Drag the map to it instead.', 'w'); }
+      gmap.setCenter(results[0].geometry.location); gmap.setZoom(results[0].approx ? 18 : 20);
+      status(results[0].approx ? 'Google\'s address search is having problems, so the map is at the postcode. Drag the map so the property sits under the cross, then measure.' : 'Drag the map so the property sits under the cross, then measure.', results[0].approx ? 'w' : '');
+    }catch(e){ status('Could not find that address' + (/ZERO_RESULTS/.test(String(e.code||e.message||e)) ? '' : ' (Google\'s address search isn\'t answering)') + '. Check the address or drag the map to it instead.', 'w'); }
   }
 
   function setKind(k){
@@ -360,7 +382,7 @@ const MEASURE = (()=>{
     document.addEventListener('click', e=>{ const b = e.target.closest && e.target.closest('[data-measure]'); if(b){ e.preventDefault(); open(b.dataset.measure); } });
   }
   bind();
-  return {open, openFor, loadGoogle, elevOf, snapshot:()=> ext ? (savedQuote||[]) : snapshot(), restore, _pending:null};
+  return {open, openFor, loadGoogle, geocode, elevOf, snapshot:()=> ext ? (savedQuote||[]) : snapshot(), restore, _pending:null};
 })();
 
 /* =====================================================================
