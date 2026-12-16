@@ -57,6 +57,7 @@ const JOBS = (()=>{
   let cals = [], rounds = [], jobs = [], roundDates = [], booked = new Map(), loaded = false, err = '';
   let sub = 'week', week = monday(today()), calF = '', q = '', showEnded = false, horizon = 14;
   let visits = [], openRound = null, roundForm = false, sel = new Set(), moving = null, addDay = null, addLast = null;
+  let spread = null;   // the 'spread over days' planner on To book: settings, and the plan once made
 
   async function loadBase(){
     const [c, r, j, b, rd] = await Promise.all([
@@ -282,7 +283,8 @@ const JOBS = (()=>{
         <label class="f">Start time<input type="time" id="bkTime" value="08:30"></label>
         <label class="f">Calendar<select id="bkCal">${calOpts((defCal()||{}).id, 'Each job\'s own calendar')}</select></label>
       </div><p class="hint">Booked in the order shown: each job's length, then the drive to the next (estimated from the postcodes). Clear the start time to book them as all-day.</p>
-      <div class="vb-actions"><button class="btn" type="button" id="bkClear">Clear</button><button class="btn pri" type="button" id="bkGo">Book</button></div></section>` : ''}`;
+      <div class="vb-actions"><button class="btn" type="button" id="bkClear">Clear</button><button class="btn" type="button" id="spOpen">Spread over days…</button><button class="btn pri" type="button" id="bkGo">Book on one day</button></div></section>` : ''}
+    ${selJobs.length && spread ? spreadHTML(selJobs) : ''}`;
   }
   function wireDue(){
     $('dueH').onchange = e=>{ horizon = +e.target.value; render(); };
@@ -297,8 +299,158 @@ const JOBS = (()=>{
         try{ const n = await book(order.filter(Boolean), date, $('bkCal').value, $('bkTime').value); flash(`Booked ${n} on ${fmtDay(date)}`); sel.clear(); }catch(e){ flash('Could not book: ' + e.message); }
         await loadBase(); render();
       };
+      $('spOpen').onclick = ()=>{ spread = spread ? null : spreadDefaults(); render(); if(spread) setTimeout(()=>{ const e = $('spBox'); if(e) e.scrollIntoView({behavior:'smooth', block:'start'}); }, 50); };
     }
+    if($('spBox')) wireSpread();
   }
+
+  /* ---------- Spread over days: fill a calendar's free days with the selected jobs ----------
+     Goes day by day from the start date, on the working days ticked, skipping days with a round on
+     that calendar (and days with an all-day booking). On other days it starts after anything already
+     booked. Jobs are grouped by area: each day starts from the furthest job left from the base and adds
+     the nearest jobs to it while they fit, then they're put in driving order from the base. */
+  // England & Wales bank holidays: never offered as free days or used by the planner
+  const BANK_HOLS = {'2026-12-25':'Christmas Day','2026-12-28':'Boxing Day (substitute)','2027-01-01':"New Year's Day",'2027-03-26':'Good Friday','2027-03-29':'Easter Monday','2027-05-03':'Early May bank holiday','2027-05-31':'Spring bank holiday','2027-08-30':'Summer bank holiday','2027-12-27':'Christmas Day (substitute)','2027-12-28':'Boxing Day (substitute)','2028-01-03':"New Year's Day (substitute)",'2028-04-14':'Good Friday','2028-04-17':'Easter Monday','2028-05-01':'Early May bank holiday','2028-05-29':'Spring bank holiday','2028-08-28':'Summer bank holiday','2028-12-25':'Christmas Day','2028-12-26':'Boxing Day'};
+  const WD = [['1','Mon'],['2','Tue'],['3','Wed'],['4','Thu'],['5','Fri'],['6','Sat'],['0','Sun']];
+  function nextWorkday(){ let d = addDays(today(), 1); while([0,6].includes(pd(d).getDay())) d = addDays(d, 1); return d; }
+  const spreadDefaults = () => ({start: nextWorkday(), cal: (defCal()||{}).id || '', days: ['1','2','3','4','5'], from: '08:30', to: '16:30', skipRounds: true, plan: null});
+  const toMin = t => { const [h,m] = String(t).split(':').map(Number); return h*60 + (m||0); };
+  const BASE_PT = {postcode: (typeof BASE!=='undefined' && (BASE.name.match(/[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}/i)||[])[0]) || 'HU4 7BJ'};
+  // driving order from the base (nearest next), and how long the day takes from its start
+  function route(list){
+    const left = list.slice(), out = []; let at = BASE_PT;
+    while(left.length){ let bi = 0, bd = 1e9; left.forEach((j,i)=>{ const d = drive(at, j).min; if(d < bd){ bd = d; bi = i; } }); at = left[bi]; out.push(left.splice(bi,1)[0]); }
+    let mins = 0; out.forEach((j,i)=>{ mins += (j.duration_min||30) + (i ? drive(out[i-1], j).min : 0); });
+    return {order: out, mins};
+  }
+  async function makePlan(list, o){
+    const end = addDays(o.start, 180);
+    const {data, error} = await sb.from('visits').select('date,start_time,duration_min,round_date_id,calendar_id,status').eq('calendar_id', o.cal).gte('date', o.start).lte('date', end).neq('status','cancelled').limit(5000);
+    if(error) throw error;
+    const rdays = new Set(roundDates.filter(d=>(d.calendar_id || (defCal()||{}).id)===o.cal && d.status!=='cancelled').map(d=>d.date));
+    (data||[]).forEach(v=>{ if(v.round_date_id) rdays.add(v.date); });
+    const left = list.slice(), days = [], skipped = [];
+    const far = j => drive(BASE_PT, j).min;
+    for(let d = o.start; left.length && d <= end; d = addDays(d, 1)){
+      if(!o.days.includes(String(pd(d).getDay()))) continue;
+      if(BANK_HOLS[d]){ skipped.push([d, BANK_HOLS[d]]); continue; }
+      if(o.skipRounds && rdays.has(d)){ const r = roundDates.find(x=>x.date===d && (x.calendar_id || (defCal()||{}).id)===o.cal); skipped.push([d, `${r ? ((rounds.find(x=>x.id===r.round_id)||{}).name||'') + ' round' : 'round'} day`]); continue; }
+      const mine = (data||[]).filter(v=>v.date===d && v.status!=='skipped');
+      if(mine.some(v=>!v.start_time)){ skipped.push([d, 'all-day booking']); continue; }
+      const startM = Math.max(toMin(o.from), ...mine.map(v=>toMin(v.start_time) + (v.duration_min||30)));
+      const room = toMin(o.to) - startM;
+      if(room < 30){ if(mine.length) skipped.push([d, 'already full']); continue; }
+      // seed with the furthest job left, then add the nearest to the day's jobs while they still fit
+      left.sort((a,b)=>far(b)-far(a));
+      let day = [left.shift()];
+      for(;;){
+        let bi = -1, bd = 1e9;
+        left.forEach((j,i)=>{ const dd = Math.min(...day.map(x=>drive(x, j).min)); if(dd < bd){ bd = dd; bi = i; } });
+        if(bi < 0) break;
+        const tryDay = day.concat([left[bi]]);
+        if(route(tryDay).mins > room) break;
+        day = tryDay; left.splice(bi, 1);
+      }
+      const r = route(day);
+      let t = up5(`${pad(Math.floor(startM/60))}:${pad(startM%60)}`);
+      const rows = r.order.map((j,i)=>{ if(i) t = up5(addMin(t, (r.order[i-1].duration_min||30) + drive(r.order[i-1], j).min)); return {job:j, time:t}; });
+      days.push({date:d, rows, finish: addMin(rows[rows.length-1].time, rows[rows.length-1].job.duration_min||30), over: r.mins > room, existing: mine.length});
+    }
+    return {days, skipped, left};
+  }
+  function spreadHTML(selJobs){
+    const o = spread, P = o.plan;
+    const mins = selJobs.reduce((s,j)=>s+(j.duration_min||30),0);
+    return `<section class="card" id="spBox"><h2>Spread ${selJobs.length} job${selJobs.length===1?'':'s'} over days</h2>
+      <p class="hint">Fills the calendar's free days from the start date, grouping jobs by area and booking each day in driving order. ${fmtHrs(mins/60)} of work on site before driving.</p>
+      <div class="fields" style="margin-top:8px">
+        <label class="f">Start from<input type="date" id="spStart" value="${o.start}"></label>
+        <label class="f">Calendar<select id="spCal">${calOpts(o.cal)}</select></label>
+        <label class="f">Day starts<input type="time" id="spFrom" value="${o.from}"></label>
+        <label class="f">Finish by<input type="time" id="spTo" value="${o.to}"></label>
+      </div>
+      <div class="jb-weekbar" style="flex-wrap:wrap;margin-top:6px"><span>Working days</span>${WD.map(([v,l])=>`<label class="hint" style="margin:0 6px 0 0"><input type="checkbox" data-spday="${v}" ${o.days.includes(v)?'checked':''}> ${l}</label>`).join('')}
+        <label class="hint" style="margin:0"><input type="checkbox" id="spRounds" ${o.skipRounds?'checked':''}> Skip round days</label></div>
+      <div class="vb-actions" style="margin-top:8px"><button class="btn" type="button" id="spCancel">Close</button><button class="btn ${P?'':'pri'}" type="button" id="spPlan">${P?'Plan again':'Plan the days'}</button>${P && P.days.length ? `<button class="btn pri" type="button" id="spBook">Book ${P.days.reduce((s,d)=>s+d.rows.length,0)} jobs on ${P.days.length} day${P.days.length===1?'':'s'}</button>` : ''}</div>
+      ${P ? `<div style="margin-top:12px">
+        ${P.left.length ? `<p class="note w">${P.left.length} job${P.left.length===1?'':'s'} didn't fit in the next 6 months with these settings.</p>` : ''}
+        ${P.days.map(d=>`<div class="jb-grp"><div class="jb-dh"><b>${fmtDay(d.date)}</b><small>${d.rows.length} job${d.rows.length===1?'':'s'} · ${d.rows[0].time}–${d.finish} · ${gbp(d.rows.reduce((s,r)=>s+(+r.job.price||0),0))}${d.existing?` · after ${d.existing} already booked`:''}${d.over?' · <span class="jb-od">runs over</span>':''}</small></div>
+          ${d.rows.map(r=>`<div class="jb-j"><span class="m"><b>${r.time} · ${esc(r.job.title || r.job.line || (r.job.accounts||{}).name || '')}</b><small>${esc((r.job.accounts||{}).name||'')} · ${esc(where(r.job))} · ${fmtHrs((r.job.duration_min||30)/60)}</small></span><span class="v">${gbp(+r.job.price||0)}</span></div>`).join('')}</div>`).join('')}
+        ${P.skipped.length ? `<p class="hint">Skipped: ${P.skipped.map(([d,w])=>`${fmtDay(d)} (${esc(w)})`).join(', ')}</p>` : ''}
+      </div>` : ''}
+    </section>`;
+  }
+  function wireSpread(){
+    const read = () => { spread.start = $('spStart').value || spread.start; spread.cal = $('spCal').value; spread.from = $('spFrom').value || '08:30'; spread.to = $('spTo').value || '16:30';
+      spread.days = [...root().querySelectorAll('[data-spday]')].filter(c=>c.checked).map(c=>c.dataset.spday); spread.skipRounds = $('spRounds').checked; };
+    root().querySelectorAll('#spBox input, #spBox select').forEach(e=> e.onchange = ()=>{ read(); spread.plan = null; render(); });
+    $('spCancel').onclick = ()=>{ spread = null; render(); };
+    $('spPlan').onclick = async ()=>{
+      read();
+      if(!spread.days.length){ flash('Tick at least one working day'); return; }
+      if(toMin(spread.to) - toMin(spread.from) < 60){ flash('Leave at least an hour in the day'); return; }
+      $('spPlan').disabled = true; $('spPlan').textContent = 'Planning…';
+      try{ spread.plan = await makePlan(dueJobs().filter(j=>sel.has(j.id)), spread); }catch(e){ flash('Could not plan: ' + (e.message||e)); }
+      render();
+    };
+    const bk = $('spBook'); if(bk) bk.onclick = async ()=>{
+      const P = spread.plan, cal = spread.cal;
+      bk.disabled = true; bk.textContent = 'Booking…';
+      const rows = []; P.days.forEach(d=> d.rows.forEach(r=> rows.push({job_id:r.job.id, account_id:r.job.account_id, date:d.date, start_time:r.time, duration_min:r.job.duration_min||30, calendar_id:cal || r.job.calendar_id || (defCal()||{}).id || null, price:r.job.price, extra:false, created_by_name:ME.name})));
+      const {error} = await sb.from('visits').insert(rows);
+      if(error){ flash('Could not book: ' + error.message); bk.disabled = false; bk.textContent = 'Try again'; return; }
+      kick();
+      flash(`Booked ${rows.length} on ${P.days.length} day${P.days.length===1?'':'s'}, ${fmtDay(P.days[0].date)} to ${fmtDay(P.days[P.days.length-1].date)}`);
+      sel.clear(); spread = null; week = monday(P.days[0].date); sub = 'week';
+      await refresh();
+    };
+  }
+  // open To book with these jobs ticked and the planner open (from a portfolio's Accepted work)
+  function planFor(ids){ sel = new Set(ids); spread = spreadDefaults(); sub = 'due'; horizon = 56; if(typeof show==='function') show('jobs'); }
+
+  /* ---------- Day picker: the calendar's next few weeks, to choose a date for one job ----------
+     Shows each working day with what's already booked, when it's free from, how far the job is from
+     the nearest job already that day, and round days. Picking a day fills the date and time. */
+  async function dayPicker(host, o){
+    if(!host) return;
+    const cal = o.cal() || (defCal()||{}).id, job = o.job(), from = o.start || addDays(today(), 1);
+    const startOfDay = '08:30', endOfDay = '16:30', n = 28;
+    host.innerHTML = `<p class="hint" style="margin:0">Loading ${esc(calName(cal) || 'the')} diary…</p>`;
+    const end = addDays(from, n);
+    const {data, error} = await sb.from('visits').select('date,start_time,duration_min,round_date_id,status,jobs(postcode,line)').eq('calendar_id', cal).gte('date', from).lte('date', end).in('status', ['booked','done']).limit(3000);
+    if(error){ host.innerHTML = `<p class="hint">Could not load the diary: ${esc(error.message)}</p>`; return; }
+    const dur = job.duration_min || 30;
+    const days = [];
+    for(let d = from; d <= end; d = addDays(d, 1)){
+      const wd = pd(d).getDay(); if(wd===0 || wd===6) continue;
+      const mine = data.filter(v=>v.date===d);
+      const rd = roundDates.find(x=>x.date===d && (x.calendar_id || (defCal()||{}).id)===cal && x.status!=='cancelled');
+      const round = rd ? ((rounds.find(r=>r.id===rd.round_id)||{}).name || 'Window') : (mine.some(v=>v.round_date_id) ? 'Window' : '');
+      const allDay = mine.some(v=>!v.start_time);
+      const busyTo = mine.filter(v=>v.start_time).reduce((m,v)=>Math.max(m, toMin(v.start_time) + (v.duration_min||30)), 0);
+      const nearest = mine.length && job.postcode ? Math.min(...mine.map(v=>drive(v.jobs||{}, job).min)) : null;
+      const freeM = Math.max(toMin(startOfDay), busyTo + (nearest || 0));
+      const hol = BANK_HOLS[d] || '';
+      const fits = !hol && !round && !allDay && freeM + dur <= toMin(endOfDay);
+      days.push({d, mine:mine.length, round, allDay, freeM, nearest, fits, busyTo, hol});
+    }
+    // best fits: free days that already have work nearby, then empty days
+    const ranked = days.filter(x=>x.fits).sort((a,b)=> (a.nearest===null) - (b.nearest===null) || (a.nearest||0)-(b.nearest||0) || a.d.localeCompare(b.d));
+    const best = new Set(ranked.slice(0,3).map(x=>x.d));
+    const t = m => `${pad(Math.floor(m/60))}:${pad(m%60)}`;
+    const cur = o.date();
+    host.innerHTML = `<div class="jb-pick">
+      <div class="jb-pickh"><b>${esc(calName(cal)||'Diary')} · next 4 weeks</b><small class="hint">${fmtHrs(dur/60)} job${job.postcode?' · '+esc(job.postcode):''}. Tap a day to pick it.</small></div>
+      <div class="jb-pickg">${days.map(x=>{
+        const why = x.hol ? esc(x.hol) : x.round ? `${esc(x.round)} round` : x.allDay ? 'All-day booking' : !x.fits ? 'Full' : x.mine ? `${x.mine} booked · free from ${t(up5m(x.freeM))}` : 'Free all day';
+        const near = x.nearest!==null && !x.round ? `<small>${x.nearest<=5?'Same area':`≈ ${x.nearest} min from a job that day`}</small>` : '';
+        return `<button type="button" class="jb-pd ${x.round||x.hol?'rnd':''} ${!x.fits?'full':''} ${best.has(x.d)?'best':''} ${cur===x.d?'on':''}" data-pd="${x.d}" data-pt="${x.fits ? t(up5m(x.freeM)) : ''}">
+          <b>${fmtDay(x.d)}</b><small>${why}</small>${near}${best.has(x.d)?'<i>Good fit</i>':''}</button>`; }).join('')}</div>
+      <div class="jb-pickf"><button class="linkbtn" type="button" data-pnav="-1" ${from<=addDays(today(),1)?'hidden':''}>‹ Earlier</button><span style="flex:1"></span><button class="linkbtn" type="button" data-pnav="1">Later ›</button></div></div>`;
+    host.querySelectorAll('[data-pd]').forEach(b=> b.onclick = ()=>{ o.pick(b.dataset.pd, b.dataset.pt); host.querySelectorAll('[data-pd]').forEach(x=>x.classList.toggle('on', x===b)); });
+    host.querySelectorAll('[data-pnav]').forEach(b=> b.onclick = ()=>{ let s2 = addDays(from, +b.dataset.pnav * n); if(s2 < addDays(today(),1)) s2 = addDays(today(),1); dayPicker(host, Object.assign({}, o, {start:s2})); });
+  }
+  const up5m = m => Math.ceil(m/5)*5;
 
   /* ---------- Rounds ---------- */
   // A round has a next date and repeats every N weeks from it. The Portal keeps about 6 months of round
@@ -657,7 +809,7 @@ const JOBS = (()=>{
       <label class="f wide">What's included<input id="jfTitle" value="${esc(j.title||'')}" placeholder="e.g. Front & back, conservatory, frames every 3rd clean"></label>
       <label class="f">How often<select id="jfFreq">${freqOpts(j)}</select></label>
       <label class="f">Next due<input id="jfDue" type="date" value="${j.next_due||''}"></label>
-      ${!j.id ? `<label class="f">First visit (optional)<input id="jfV1" type="date"><small class="hint">Books it straight away</small></label><label class="f">First visit time<input id="jfV1t" type="time"></label>` : ''}
+      ${!j.id ? `<label class="f">First visit (optional)<input id="jfV1" type="date"><small class="hint">Books it straight away · <button class="linkbtn" type="button" id="jfV1p">Pick from the diary</button></small></label><label class="f">First visit time<input id="jfV1t" type="time"></label><div class="wide" id="jfPick" hidden></div>` : ''}
       <label class="f">Round<select id="jfRound">${roundOpts(j.round_id)}</select><small class="hint">On a 4-weekly round: 8 weeks = every 2nd round, 12 = every 3rd</small></label>
       <label class="f">Calendar<select id="jfCal">${calOpts(j.calendar_id || (defCal()||{}).id)}</select></label>
       <label class="f">Takes (minutes)<input id="jfDur" type="number" min="5" step="5" value="${j.duration_min||30}"></label>
@@ -692,7 +844,7 @@ const JOBS = (()=>{
           <small>${freqLabel(j.frequency_weeks, j.monthly)}${j.round_id?' · '+esc((rounds.find(r=>r.id===j.round_id)||{}).name||'round'):''} · ${calDot(j.calendar_id)}${esc(calName(j.calendar_id))} · <b class="${j.status==='active'&&!bookedOf(j.id).length&&(!j.next_due||j.next_due<=addDays(today(),horizon))?'jb-od':''}">${jobState(j)}</b></small>${j.notes?`<small>Access: ${esc(j.notes)}</small>`:''}</div>
           <div class="v">${gbp(+j.price||0)}${discText(j)?`<small>${esc(discText(j))}</small>`:''}${+j.first_surcharge>0?`<small>+ ${gbp(+j.first_surcharge)} first clean</small>`:''}</div>
           <div class="qacts">${j.status==='active' ? `${!bookedOf(j.id).length ? `<button class="btn sm pri" type="button" data-jbook="${j.id}">${doneOf(j.id).length?'Book next':'Book'}</button>` : ''}${bookedOf(j.id).length || doneOf(j.id).length ? `<button class="btn sm" type="button" data-jextra="${j.id}" title="Another visit for the same work – the report stays open">+ Another visit</button>` : ''}` : ''}${j.quote_detail ? `<button class="btn sm" type="button" data-jsheet="${j.id}">Job sheet</button>` : ''}<button class="btn sm" type="button" data-jrep="${j.id}">Report</button><button class="btn sm" type="button" data-jedit="${j.id}">Edit</button></div>
-          ${acc.bookFor===j.id ? `<div class="fields jb-move wide"><p class="hint wide" style="margin:0">${acc.bookExtra ? 'Another visit for the same work (e.g. a second day to finish). The job\'s report and photos stay open.' : doneOf(j.id).length ? 'The next visit. The report and photos so far are filed into the work history when you book it.' : 'The first visit for this job.'}</p><label class="f">Date<input type="date" id="jbDate" value="${j.next_due && j.next_due>today() ? j.next_due : addDays(today(),1)}"></label><label class="f">Time<input type="time" id="jbTime"></label><label class="f">Calendar<select id="jbCal">${calOpts(j.calendar_id || (defCal()||{}).id)}</select></label>
+          ${acc.bookFor===j.id ? `<div class="fields jb-move wide"><p class="hint wide" style="margin:0">${acc.bookExtra ? 'Another visit for the same work (e.g. a second day to finish). The job\'s report and photos stay open.' : doneOf(j.id).length ? 'The next visit. The report and photos so far are filed into the work history when you book it.' : 'The first visit for this job.'}</p><label class="f">Date<input type="date" id="jbDate" value="${j.next_due && j.next_due>today() ? j.next_due : addDays(today(),1)}"></label><label class="f">Time<input type="time" id="jbTime"></label><label class="f">Calendar<select id="jbCal">${calOpts(j.calendar_id || (defCal()||{}).id)}</select></label><div class="wide" id="jbPick"></div>
             <div class="vb-actions wide"><button class="btn sm" type="button" id="jbCancel">Cancel</button><button class="btn sm pri" type="button" id="jbGo">${acc.bookExtra?'Add visit':'Book visit'}</button></div></div>` : ''}</div>`).join('')}
       ${!J.jobs.length && acc.editing!=='new' ? `<p class="hint">No jobs yet. Add their regular window clean or a one-off job here${d.quotes.some(q=>q.status==='accepted') ? ', or press Make job on an accepted quote' : ''}.</p>` : ''}
       </div></section>
@@ -711,11 +863,24 @@ const JOBS = (()=>{
     el.querySelectorAll('[data-jbook]').forEach(b=> b.onclick = ()=>{ acc.bookFor = acc.bookFor===b.dataset.jbook && !acc.bookExtra ? null : b.dataset.jbook; acc.bookExtra = false; again(true); });
     el.querySelectorAll('[data-jextra]').forEach(b=> b.onclick = ()=>{ acc.bookFor = acc.bookFor===b.dataset.jextra && acc.bookExtra ? null : b.dataset.jextra; acc.bookExtra = true; again(true); });
     if($('jbGo')){
+      const bj = J.jobs.find(x=>x.id===acc.bookFor);
+      const po = {cal:()=>$('jbCal').value, job:()=>bj||{}, date:()=>$('jbDate').value, start: bj && bj.next_due && bj.next_due > today() ? monday(bj.next_due) < addDays(today(),1) ? addDays(today(),1) : monday(bj.next_due) : addDays(today(),1),
+        pick:(d, tm)=>{ $('jbDate').value = d; $('jbTime').value = tm || ''; }};
+      dayPicker($('jbPick'), po);
+      $('jbCal').onchange = ()=> dayPicker($('jbPick'), po);
       $('jbCancel').onclick = ()=>{ acc.bookFor = null; again(true); };
       $('jbGo').onclick = async ()=>{ const j = J.jobs.find(x=>x.id===acc.bookFor); if(!j || !$('jbDate').value) return;
         $('jbGo').disabled = true;
         try{ await book([j], $('jbDate').value, $('jbCal').value, $('jbTime').value, acc.bookExtra); flash(`${acc.bookExtra?'Another visit added':'Booked'} for ${fmtDay($('jbDate').value)}`); acc.bookFor = null; acc.bookExtra = false; }catch(e){ flash('Could not book: ' + e.message); }
         loaded = false; await again(); };
+    }
+    if($('jfV1')){
+      const po = {cal:()=>$('jfCal').value, job:()=>({postcode:fmtPc($('jfPc').value)||'', duration_min:Math.max(5, +$('jfDur').value||30)}), date:()=>$('jfV1').value,
+        pick:(dd, tm)=>{ $('jfV1').value = dd; $('jfV1t').value = tm || ''; }};
+      const open = e=>{ if(e && e.preventDefault && e.target===$('jfV1')) e.preventDefault(); const h = $('jfPick'); if(!h.hidden && e && e.target===$('jfV1p')){ h.hidden = true; return; } h.hidden = false; dayPicker(h, po); };
+      $('jfV1p').onclick = open; $('jfV1').addEventListener('mousedown', open); $('jfV1').addEventListener('focus', ()=>{ if($('jfPick').hidden) open(); });
+      $('jfCal').addEventListener('change', ()=>{ if(!$('jfPick').hidden) dayPicker($('jfPick'), po); });
+      $('jfDur').addEventListener('change', ()=>{ if(!$('jfPick').hidden) dayPicker($('jfPick'), po); });
     }
     if($('jfAddr')) $('jfAddr').onchange = e=>{ const p = (d.props||[]).find(x=>x.id===e.target.value); if(p){ $('jfLine').value = p.line||''; $('jfPc').value = p.postcode||''; } };
     if($('jfRound')) $('jfRound').onchange = e=>{ const r = rounds.find(x=>x.id===e.target.value); if(r){ if(!$('jfFreq').value) $('jfFreq').value = r.monthly ? 'm' : String(r.frequency_weeks); if(r.calendar_id) $('jfCal').value = r.calendar_id; if($('jfSvc').value!=='windows') $('jfSvc').value = 'windows'; } };
@@ -939,7 +1104,7 @@ const JOBS = (()=>{
   function startForProperty(accId, p){ pendingProp = {acc:accId, p}; }
   function resetAccount(){ acc = {editing:null, prefill:null, bookFor:null}; moving = null; }
 
-  return {onShow, refresh, loadAccount, accountHTML, wireAccount, startFromQuote, startForProperty, resetAccount, kick, report, showSheet, sheetMats,
+  return {onShow, refresh, planFor, loadAccount, accountHTML, wireAccount, startFromQuote, startForProperty, resetAccount, kick, report, showSheet, sheetMats,
     reset:()=>{ loaded = false; cals = []; rounds = []; jobs = []; visits = []; openRound = null; sel.clear(); }};
 })();
 if(typeof ME!=='undefined' && ME && !document.getElementById('view-jobs').hidden) JOBS.onShow();

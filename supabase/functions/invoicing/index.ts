@@ -478,8 +478,10 @@ async function publicPay(db: Db, token: string) {
   const ref = invLabel(L.inv.invoice_no), back = `${PORTAL()}/i?t=${token}`;
   // card (with Apple Pay / Google Pay) always; Klarna only from the amount set in Admin → Invoicing
   const kMin = +(L.s.klarna_min || 0);
-  const methods: Record<string, string> = { "payment_method_types[0]": "card" };
-  if (kMin > 0 && due >= kMin) methods["payment_method_types[1]"] = "klarna";
+  // Stripe removed payment_method_types from Checkout (API 2026-09-30); allowed_payment_method_types is its replacement
+  // (a method that isn't turned on in the Stripe Dashboard is left out rather than failing)
+  const methods: Record<string, string> = { "allowed_payment_method_types[0]": "card" };
+  if (kMin > 0 && due >= kMin) methods["allowed_payment_method_types[1]"] = "klarna";
   const s = await stripe("checkout/sessions", {
     ...methods, mode: "payment", "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": "gbp",
     "line_items[0][price_data][unit_amount]": String(Math.round(due * 100)),

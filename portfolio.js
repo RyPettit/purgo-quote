@@ -277,6 +277,8 @@ const PORTFOLIO = (()=>{
   }
   const liveJob = sid => { const j = pjobs[sid]; return j && j.status!=='ended' ? j : null; };
   const FREQ_WEEKS = {once:'', annual:'52', biannual:'26', quarterly:'13'};
+  // accepted properties whose job has nothing booked yet and hasn't been done
+  const unbookedJobs = acc => acc.map(x=>liveJob(x.id)).filter(j=> j && !(sites[j.portfolio_site_id] && sites[j.portfolio_site_id].data && sites[j.portfolio_site_id].data.job && ['booked','done'].includes(sites[j.portfolio_site_id].data.job.status)));
   function acceptedCard(){
     const acc = Object.values(sites).filter(x=>x.accepted_at && !isGroup(x));
     if(!acc.length) return '';
@@ -288,7 +290,7 @@ const PORTFOLIO = (()=>{
     const priceOf = x => Math.round((+itemOf(x.id).price || 0) * ratioOf(x.id) * 100) / 100;
     const head = `<div class="svc-head"><div><h2 style="margin:0">Accepted work</h2>
         <p class="hint" style="margin:4px 0 0">${acc.length} propert${acc.length===1?'y':'ies'} accepted${by?' by '+esc(by):''} · ${made} made into jobs${todo.length?` · <b>${todo.length} still to make into jobs</b>`:' · all done'}</p></div>
-        <div class="vb-actions">${todo.length && !mkOpen ? `<button class="btn pri" type="button" id="pfMkOpen">Make ${todo.length} job${todo.length===1?'':'s'}</button>` : ''}${made && cur.account_id ? `<button class="btn" type="button" id="pfMkJobs">Book them on the account</button>` : ''}</div></div>`;
+        <div class="vb-actions">${todo.length && !mkOpen ? `<button class="btn pri" type="button" id="pfMkOpen">Make ${todo.length} job${todo.length===1?'':'s'}</button>` : ''}${made && cur.account_id ? `<button class="btn" type="button" id="pfMkJobs">Open the account</button>${unbookedJobs(acc).length ? `<button class="btn ${todo.length && !mkOpen ? '' : 'pri'}" type="button" id="pfMkPlan">Book ${unbookedJobs(acc).length} in the diary</button>` : ''}` : ''}</div></div>`;
     if(!mkOpen || !todo.length) return `<section class="card pf-acc">${head}</section>`;
     const st = S(), wk = FREQ_WEEKS[st.freq] ?? '';
     return `<section class="card pf-acc">${head}
@@ -310,6 +312,7 @@ const PORTFOLIO = (()=>{
       const {data} = await sb.from('portfolio_acceptances').select('site_ids,sub,disc,created_at').eq('portfolio_id', cur.id).order('created_at');
       mkAcc = data || []; mkOpen = true; render();
     };
+    const pl = $('pfMkPlan'); if(pl) pl.onclick = ()=>{ const acc = Object.values(sites).filter(x=>x.accepted_at && !isGroup(x)); if(typeof JOBS!=='undefined') JOBS.planFor(unbookedJobs(acc).map(j=>j.id)); };
     const bk = $('pfMkJobs'); if(bk) bk.onclick = ()=>{ try{ sessionStorage.setItem('acTab', JSON.stringify({id:cur.account_id, tab:'jobs'})); }catch(e){} if(typeof ACCOUNTS!=='undefined') ACCOUNTS.open(cur.account_id); };
     const cx = $('mkCancel'); if(cx) cx.onclick = ()=>{ mkOpen = false; render(); };
     const boxes = () => [...root().querySelectorAll('[data-mk]')];
@@ -331,7 +334,7 @@ const PORTFOLIO = (()=>{
       // the property's job status may have changed with its new job
       { const r = await sb.from('portfolio_sites').select('*').in('id', ids); (r.data||[]).forEach(x=>{ siteData(x); sites[x.id] = x; }); }
       await loadPJobs(); mkOpen = false; render();
-      flash(n ? `${n} job${n===1?'':'s'} made – book them on the account or in Jobs` : 'Those properties already have jobs');
+      flash(n ? `${n} job${n===1?'':'s'} made – press "Book ${n} in the diary" to spread them over the days` : 'Those properties already have jobs');
     };
   }
 
