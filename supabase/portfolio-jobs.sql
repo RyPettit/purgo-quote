@@ -77,7 +77,8 @@ begin
 
   if nxt.id is not null and (lst.id is null or nxt.date > lst.date) then
     -- the next visit is booked: a finished visit before it goes into the work history first
-    if j->>'status' in ('done','noaccess') and coalesce(j->>'done', '') <> '' and (j->>'done')::date < nxt.date then
+    -- (not when the next visit is an extra day on the same work: the job isn't finished yet)
+    if j->>'status' in ('done','noaccess') and coalesce(j->>'done', '') <> '' and (j->>'done')::date < nxt.date and not coalesce(nxt.extra, false) then
       insert into portfolio_visits (portfolio_id, site_id, done_on, status, services, work, report, reason, photos, shared, created_by_name)
       values (s.portfolio_id, s.id, (j->>'done')::date, case when j->>'status' = 'noaccess' then 'noaccess' else 'done' end,
         case jb.service when 'gutters' then 'Gutter clearance' when 'windows' then 'Window cleaning' when 'roof' then 'Roof cleaning' when 'pressure' then 'Pressure washing' else 'Work' end,

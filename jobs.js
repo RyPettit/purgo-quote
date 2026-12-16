@@ -323,40 +323,93 @@ const JOBS = (()=>{
     let mins = 0; out.forEach((j,i)=>{ mins += (j.duration_min||30) + (i ? drive(out[i-1], j).min : 0); });
     return {order: out, mins};
   }
+  // what a calendar's days look like from a date: which days can't be used (weekend not ticked, bank holiday,
+  // round day, all-day booking) and when each usable day is free from
+  async function diaryOf(cal, from, to){
+    const {data, error} = await sb.from('visits').select('date,start_time,duration_min,round_date_id,status,jobs(postcode,line)').eq('calendar_id', cal).gte('date', from).lte('date', to).in('status', ['booked','done']).limit(5000);
+    if(error) throw error;
+    const rdays = new Map(roundDates.filter(d=>(d.calendar_id || (defCal()||{}).id)===cal && d.status!=='cancelled').map(d=>[d.date, ((rounds.find(r=>r.id===d.round_id)||{}).name || 'Window')]));
+    data.forEach(v=>{ if(v.round_date_id && !rdays.has(v.date)) rdays.set(v.date, 'Window'); });
+    return d => {
+      const mine = data.filter(v=>v.date===d);
+      const busyTo = mine.filter(v=>v.start_time).reduce((m,v)=>Math.max(m, toMin(v.start_time) + (v.duration_min||30)), 0);
+      return {mine, hol: BANK_HOLS[d] || '', round: rdays.get(d) || '', allDay: mine.some(v=>!v.start_time), busyTo};
+    };
+  }
+  // a job longer than the working day is booked over several days: the first visit carries the price, the
+  // rest are extra visits on the same work (one report), each day starting at the day's start
   async function makePlan(list, o){
     const end = addDays(o.start, 180);
-    const {data, error} = await sb.from('visits').select('date,start_time,duration_min,round_date_id,calendar_id,status').eq('calendar_id', o.cal).gte('date', o.start).lte('date', end).neq('status','cancelled').limit(5000);
-    if(error) throw error;
-    const rdays = new Set(roundDates.filter(d=>(d.calendar_id || (defCal()||{}).id)===o.cal && d.status!=='cancelled').map(d=>d.date));
-    (data||[]).forEach(v=>{ if(v.round_date_id) rdays.add(v.date); });
-    const left = list.slice(), days = [], skipped = [];
-    const far = j => drive(BASE_PT, j).min;
-    for(let d = o.start; left.length && d <= end; d = addDays(d, 1)){
+    const info = await diaryOf(o.cal, o.start, end);
+    const dayLen = toMin(o.to) - toMin(o.from);
+    const left = list.slice(), days = [], skipped = [], parts = new Map();
+    const far = j => drive(BASE_PT, j).min, durOf = j => j.duration_min||30;
+    let carry = null;   // {job, left} a long job still to finish
+    const T = m => `${pad(Math.floor(m/60))}:${pad(m%60)}`;
+    for(let d = o.start; (left.length || carry) && d <= end; d = addDays(d, 1)){
       if(!o.days.includes(String(pd(d).getDay()))) continue;
-      if(BANK_HOLS[d]){ skipped.push([d, BANK_HOLS[d]]); continue; }
-      if(o.skipRounds && rdays.has(d)){ const r = roundDates.find(x=>x.date===d && (x.calendar_id || (defCal()||{}).id)===o.cal); skipped.push([d, `${r ? ((rounds.find(x=>x.id===r.round_id)||{}).name||'') + ' round' : 'round'} day`]); continue; }
-      const mine = (data||[]).filter(v=>v.date===d && v.status!=='skipped');
-      if(mine.some(v=>!v.start_time)){ skipped.push([d, 'all-day booking']); continue; }
-      const startM = Math.max(toMin(o.from), ...mine.map(v=>toMin(v.start_time) + (v.duration_min||30)));
-      const room = toMin(o.to) - startM;
-      if(room < 30){ if(mine.length) skipped.push([d, 'already full']); continue; }
-      // seed with the furthest job left, then add the nearest to the day's jobs while they still fit
-      left.sort((a,b)=>far(b)-far(a));
-      let day = [left.shift()];
-      for(;;){
-        let bi = -1, bd = 1e9;
-        left.forEach((j,i)=>{ const dd = Math.min(...day.map(x=>drive(x, j).min)); if(dd < bd){ bd = dd; bi = i; } });
-        if(bi < 0) break;
-        const tryDay = day.concat([left[bi]]);
-        if(route(tryDay).mins > room) break;
-        day = tryDay; left.splice(bi, 1);
+      const x = info(d);
+      if(x.hol){ skipped.push([d, x.hol]); continue; }
+      if(o.skipRounds && x.round){ skipped.push([d, `${x.round} round day`]); continue; }
+      if(x.allDay){ skipped.push([d, 'all-day booking']); continue; }
+      const startM = Math.max(toMin(o.from), x.busyTo), endM = toMin(o.to);
+      if(endM - startM < 30){ if(x.mine.length) skipped.push([d, 'already full']); continue; }
+      const rows = []; let t = startM, at = null;
+      const put = (job, mins) => { const n = (parts.get(job.id)||0) + 1; parts.set(job.id, n); rows.push({job, time:T(t), mins, part:n, extra:n>1}); t = up5m(t + mins); at = job; };
+      if(carry){
+        const m = Math.min(carry.left, endM - t);
+        put(carry.job, m); carry.left -= m;
+        if(carry.left > 0){ days.push({date:d, rows, finish:T(t), existing:x.mine.length}); continue; }
+        carry = null;
       }
-      const r = route(day);
-      let t = up5(`${pad(Math.floor(startM/60))}:${pad(startM%60)}`);
-      const rows = r.order.map((j,i)=>{ if(i) t = up5(addMin(t, (r.order[i-1].duration_min||30) + drive(r.order[i-1], j).min)); return {job:j, time:t}; });
-      days.push({date:d, rows, finish: addMin(rows[rows.length-1].time, rows[rows.length-1].job.duration_min||30), over: r.mins > room, existing: mine.length});
+      for(;;){
+        if(!left.length) break;
+        if(!at){
+          // start the day with the furthest job left from the base; a job longer than the day carries on tomorrow
+          left.sort((a,b)=>far(b)-far(a));
+          const j = left.shift(), room = endM - t;
+          if(durOf(j) > room){ put(j, room); carry = {job:j, left:durOf(j) - room}; break; }
+          put(j, durOf(j)); continue;
+        }
+        // then the nearest job that still fits (within about 25 minutes' drive), driving from the last one
+        let bi = -1, bd = 1e9;
+        left.forEach((j,i)=>{ const dd = drive(at, j).min; if(dd <= 25 && dd < bd && up5m(t + dd) + durOf(j) <= endM){ bd = dd; bi = i; } });
+        if(bi < 0){
+          // nothing fits: with at least 2 hours left, start a job that's longer than a whole day anyway
+          const room = endM - t, big = left.map((j,i)=>[j,i]).filter(([j])=>durOf(j) > dayLen && drive(at, j).min <= 25).sort((a,b)=>drive(at,a[0]).min - drive(at,b[0]).min)[0];
+          if(big && room - drive(at, big[0]).min >= 120){ const j = big[0]; left.splice(big[1], 1); t = up5m(t + drive(at, j).min); const m = endM - t; put(j, m); carry = {job:j, left:durOf(j) - m}; }
+          break;
+        }
+        const j = left.splice(bi, 1)[0]; t = up5m(t + drive(at, j).min); put(j, durOf(j));
+      }
+      if(rows.length) days.push({date:d, rows, finish:T(t), existing:x.mine.length});
     }
+    // how many days each job takes, for the labels
+    days.forEach(d=> d.rows.forEach(r=> r.of = parts.get(r.job.id)));
+    if(carry) left.push(carry.job);
     return {days, skipped, left};
+  }
+  // book one job from a date and time, carrying on over the next working days if it's longer than the day
+  async function bookSpread(j, date, calId, start, o){
+    o = Object.assign({from:'08:30', to:'16:30', days:['1','2','3','4','5'], skipRounds:true}, o||{});
+    const cal = calId || j.calendar_id || (defCal()||{}).id;
+    const dur = j.duration_min||30, startM = start ? toMin(start) : toMin(o.from);
+    if(!start || startM + dur <= toMin(o.to)) return book([j], date, cal, start);
+    const info = await diaryOf(cal, date, addDays(date, 90));
+    const T = m => `${pad(Math.floor(m/60))}:${pad(m%60)}`;
+    let leftM = dur - (toMin(o.to) - startM);
+    const rows = [{job_id:j.id, account_id:j.account_id, date, start_time:T(startM), duration_min:toMin(o.to) - startM, calendar_id:cal, price:j.price, extra:false, created_by_name:ME.name}];
+    for(let d = addDays(date, 1); leftM > 0 && d <= addDays(date, 90); d = addDays(d, 1)){
+      if(!o.days.includes(String(pd(d).getDay()))) continue;
+      const x = info(d); if(x.hol || x.allDay || (o.skipRounds && x.round)) continue;
+      const s0 = Math.max(toMin(o.from), x.busyTo), room = toMin(o.to) - s0; if(room < 60) continue;
+      const m = Math.min(leftM, room); leftM -= m;
+      rows.push({job_id:j.id, account_id:j.account_id, date:d, start_time:T(up5m(s0)), duration_min:m, calendar_id:cal, price:0, extra:true, created_by_name:ME.name});
+    }
+    const {error} = await sb.from('visits').insert(rows);
+    if(error) throw error;
+    kick();
+    return rows;
   }
   function spreadHTML(selJobs){
     const o = spread, P = o.plan;
@@ -371,11 +424,11 @@ const JOBS = (()=>{
       </div>
       <div class="jb-weekbar" style="flex-wrap:wrap;margin-top:6px"><span>Working days</span>${WD.map(([v,l])=>`<label class="hint" style="margin:0 6px 0 0"><input type="checkbox" data-spday="${v}" ${o.days.includes(v)?'checked':''}> ${l}</label>`).join('')}
         <label class="hint" style="margin:0"><input type="checkbox" id="spRounds" ${o.skipRounds?'checked':''}> Skip round days</label></div>
-      <div class="vb-actions" style="margin-top:8px"><button class="btn" type="button" id="spCancel">Close</button><button class="btn ${P?'':'pri'}" type="button" id="spPlan">${P?'Plan again':'Plan the days'}</button>${P && P.days.length ? `<button class="btn pri" type="button" id="spBook">Book ${P.days.reduce((s,d)=>s+d.rows.length,0)} jobs on ${P.days.length} day${P.days.length===1?'':'s'}</button>` : ''}</div>
+      <div class="vb-actions" style="margin-top:8px"><button class="btn" type="button" id="spCancel">Close</button><button class="btn ${P?'':'pri'}" type="button" id="spPlan">${P?'Plan again':'Plan the days'}</button>${P && P.days.length ? `<button class="btn pri" type="button" id="spBook">Book ${new Set(P.days.flatMap(d=>d.rows.map(r=>r.job.id))).size} jobs on ${P.days.length} day${P.days.length===1?'':'s'}</button>` : ''}</div>
       ${P ? `<div style="margin-top:12px">
         ${P.left.length ? `<p class="note w">${P.left.length} job${P.left.length===1?'':'s'} didn't fit in the next 6 months with these settings.</p>` : ''}
-        ${P.days.map(d=>`<div class="jb-grp"><div class="jb-dh"><b>${fmtDay(d.date)}</b><small>${d.rows.length} job${d.rows.length===1?'':'s'} · ${d.rows[0].time}–${d.finish} · ${gbp(d.rows.reduce((s,r)=>s+(+r.job.price||0),0))}${d.existing?` · after ${d.existing} already booked`:''}${d.over?' · <span class="jb-od">runs over</span>':''}</small></div>
-          ${d.rows.map(r=>`<div class="jb-j"><span class="m"><b>${r.time} · ${esc(r.job.title || r.job.line || (r.job.accounts||{}).name || '')}</b><small>${esc((r.job.accounts||{}).name||'')} · ${esc(where(r.job))} · ${fmtHrs((r.job.duration_min||30)/60)}</small></span><span class="v">${gbp(+r.job.price||0)}</span></div>`).join('')}</div>`).join('')}
+        ${P.days.map(d=>`<div class="jb-grp"><div class="jb-dh"><b>${fmtDay(d.date)}</b><small>${d.rows.length} job${d.rows.length===1?'':'s'} · ${d.rows[0].time}–${d.finish} · ${gbp(d.rows.reduce((s,r)=>s+(r.extra?0:+r.job.price||0),0))}${d.existing?` · after ${d.existing} already booked`:''}</small></div>
+          ${d.rows.map(r=>`<div class="jb-j"><span class="m"><b>${r.time} · ${esc(r.job.title || r.job.line || (r.job.accounts||{}).name || '')}${r.of>1?` <span class="jb-rtag">Day ${r.part} of ${r.of}</span>`:''}</b><small>${esc((r.job.accounts||{}).name||'')} · ${esc(where(r.job))} · ${fmtHrs(r.mins/60)}${r.of>1?` here, ${fmtHrs((r.job.duration_min||30)/60)} in all`:''}</small></span><span class="v">${r.extra?'<small>same job</small>':gbp(+r.job.price||0)}</span></div>`).join('')}</div>`).join('')}
         ${P.skipped.length ? `<p class="hint">Skipped: ${P.skipped.map(([d,w])=>`${fmtDay(d)} (${esc(w)})`).join(', ')}</p>` : ''}
       </div>` : ''}
     </section>`;
@@ -396,11 +449,11 @@ const JOBS = (()=>{
     const bk = $('spBook'); if(bk) bk.onclick = async ()=>{
       const P = spread.plan, cal = spread.cal;
       bk.disabled = true; bk.textContent = 'Booking…';
-      const rows = []; P.days.forEach(d=> d.rows.forEach(r=> rows.push({job_id:r.job.id, account_id:r.job.account_id, date:d.date, start_time:r.time, duration_min:r.job.duration_min||30, calendar_id:cal || r.job.calendar_id || (defCal()||{}).id || null, price:r.job.price, extra:false, created_by_name:ME.name})));
+      const rows = []; P.days.forEach(d=> d.rows.forEach(r=> rows.push({job_id:r.job.id, account_id:r.job.account_id, date:d.date, start_time:r.time, duration_min:r.mins, calendar_id:cal || r.job.calendar_id || (defCal()||{}).id || null, price:r.extra ? 0 : r.job.price, extra:r.extra, created_by_name:ME.name})));
       const {error} = await sb.from('visits').insert(rows);
       if(error){ flash('Could not book: ' + error.message); bk.disabled = false; bk.textContent = 'Try again'; return; }
       kick();
-      flash(`Booked ${rows.length} on ${P.days.length} day${P.days.length===1?'':'s'}, ${fmtDay(P.days[0].date)} to ${fmtDay(P.days[P.days.length-1].date)}`);
+      flash(`Booked ${new Set(rows.map(r=>r.job_id)).size} jobs on ${P.days.length} day${P.days.length===1?'':'s'}, ${fmtDay(P.days[0].date)} to ${fmtDay(P.days[P.days.length-1].date)}`);
       sel.clear(); spread = null; week = monday(P.days[0].date); sub = 'week';
       await refresh();
     };
@@ -417,22 +470,19 @@ const JOBS = (()=>{
     const startOfDay = '08:30', endOfDay = '16:30', n = 28;
     host.innerHTML = `<p class="hint" style="margin:0">Loading ${esc(calName(cal) || 'the')} diary…</p>`;
     const end = addDays(from, n);
-    const {data, error} = await sb.from('visits').select('date,start_time,duration_min,round_date_id,status,jobs(postcode,line)').eq('calendar_id', cal).gte('date', from).lte('date', end).in('status', ['booked','done']).limit(3000);
-    if(error){ host.innerHTML = `<p class="hint">Could not load the diary: ${esc(error.message)}</p>`; return; }
-    const dur = job.duration_min || 30;
+    let info; try{ info = await diaryOf(cal, from, end); }catch(e){ host.innerHTML = `<p class="hint">Could not load the diary: ${esc(e.message||e)}</p>`; return; }
+    const dur = job.duration_min || 30, dayLen = toMin(endOfDay) - toMin(startOfDay);
     const days = [];
     for(let d = from; d <= end; d = addDays(d, 1)){
       const wd = pd(d).getDay(); if(wd===0 || wd===6) continue;
-      const mine = data.filter(v=>v.date===d);
-      const rd = roundDates.find(x=>x.date===d && (x.calendar_id || (defCal()||{}).id)===cal && x.status!=='cancelled');
-      const round = rd ? ((rounds.find(r=>r.id===rd.round_id)||{}).name || 'Window') : (mine.some(v=>v.round_date_id) ? 'Window' : '');
-      const allDay = mine.some(v=>!v.start_time);
-      const busyTo = mine.filter(v=>v.start_time).reduce((m,v)=>Math.max(m, toMin(v.start_time) + (v.duration_min||30)), 0);
+      const x = info(d), mine = x.mine;
       const nearest = mine.length && job.postcode ? Math.min(...mine.map(v=>drive(v.jobs||{}, job).min)) : null;
-      const freeM = Math.max(toMin(startOfDay), busyTo + (nearest || 0));
-      const hol = BANK_HOLS[d] || '';
-      const fits = !hol && !round && !allDay && freeM + dur <= toMin(endOfDay);
-      days.push({d, mine:mine.length, round, allDay, freeM, nearest, fits, busyTo, hol});
+      const freeM = Math.max(toMin(startOfDay), x.busyTo + (nearest || 0));
+      const room = toMin(endOfDay) - freeM;
+      // a job longer than the day starts here and carries on over the next working days
+      const multi = dur > room ? 1 + Math.ceil((dur - room) / dayLen) : 1;
+      const fits = !x.hol && !x.round && !x.allDay && (dur <= room || (dur > dayLen && room >= 120));
+      days.push({d, mine:mine.length, round:x.round, allDay:x.allDay, freeM, nearest, fits, hol:x.hol, multi});
     }
     // best fits: free days that already have work nearby, then empty days
     const ranked = days.filter(x=>x.fits).sort((a,b)=> (a.nearest===null) - (b.nearest===null) || (a.nearest||0)-(b.nearest||0) || a.d.localeCompare(b.d));
@@ -440,9 +490,9 @@ const JOBS = (()=>{
     const t = m => `${pad(Math.floor(m/60))}:${pad(m%60)}`;
     const cur = o.date();
     host.innerHTML = `<div class="jb-pick">
-      <div class="jb-pickh"><b>${esc(calName(cal)||'Diary')} · next 4 weeks</b><small class="hint">${fmtHrs(dur/60)} job${job.postcode?' · '+esc(job.postcode):''}. Tap a day to pick it.</small></div>
+      <div class="jb-pickh"><b>${esc(calName(cal)||'Diary')} · next 4 weeks</b><small class="hint">${fmtHrs(dur/60)} job${job.postcode?' · '+esc(job.postcode):''}. Tap a day to pick it.${dur > dayLen ? ' Longer than a day, so it carries on over the next working days (skipping rounds and bank holidays).' : ''}</small></div>
       <div class="jb-pickg">${days.map(x=>{
-        const why = x.hol ? esc(x.hol) : x.round ? `${esc(x.round)} round` : x.allDay ? 'All-day booking' : !x.fits ? 'Full' : x.mine ? `${x.mine} booked · free from ${t(up5m(x.freeM))}` : 'Free all day';
+        const why = (x.hol ? esc(x.hol) : x.round ? `${esc(x.round)} round` : x.allDay ? 'All-day booking' : !x.fits ? 'Full' : x.mine ? `${x.mine} booked · free from ${t(up5m(x.freeM))}` : 'Free all day') + (x.fits && x.multi>1 ? ` · runs over ${x.multi} days` : '');
         const near = x.nearest!==null && !x.round ? `<small>${x.nearest<=5?'Same area':`≈ ${x.nearest} min from a job that day`}</small>` : '';
         return `<button type="button" class="jb-pd ${x.round||x.hol?'rnd':''} ${!x.fits?'full':''} ${best.has(x.d)?'best':''} ${cur===x.d?'on':''}" data-pd="${x.d}" data-pt="${x.fits ? t(up5m(x.freeM)) : ''}">
           <b>${fmtDay(x.d)}</b><small>${why}</small>${near}${best.has(x.d)?'<i>Good fit</i>':''}</button>`; }).join('')}</div>
@@ -871,7 +921,9 @@ const JOBS = (()=>{
       $('jbCancel').onclick = ()=>{ acc.bookFor = null; again(true); };
       $('jbGo').onclick = async ()=>{ const j = J.jobs.find(x=>x.id===acc.bookFor); if(!j || !$('jbDate').value) return;
         $('jbGo').disabled = true;
-        try{ await book([j], $('jbDate').value, $('jbCal').value, $('jbTime').value, acc.bookExtra); flash(`${acc.bookExtra?'Another visit added':'Booked'} for ${fmtDay($('jbDate').value)}`); acc.bookFor = null; acc.bookExtra = false; }catch(e){ flash('Could not book: ' + e.message); }
+        try{ if(acc.bookExtra) await book([j], $('jbDate').value, $('jbCal').value, $('jbTime').value, true);
+          else { const r = await bookSpread(j, $('jbDate').value, $('jbCal').value, $('jbTime').value); if(Array.isArray(r) && r.length > 1){ flash(`Booked over ${r.length} days, ${fmtDay(r[0].date)} to ${fmtDay(r[r.length-1].date)}`); acc.bookFor = null; loaded = false; await again(); return; } }
+          flash(`${acc.bookExtra?'Another visit added':'Booked'} for ${fmtDay($('jbDate').value)}`); acc.bookFor = null; acc.bookExtra = false; }catch(e){ flash('Could not book: ' + e.message); }
         loaded = false; await again(); };
     }
     if($('jfV1')){
@@ -914,7 +966,7 @@ const JOBS = (()=>{
         $('jfSave').disabled = true;
         const r = id==='new' ? await sb.from('jobs').insert(v).select('id,account_id,price,duration_min,calendar_id').single() : await sb.from('jobs').update(v).eq('id', id);
         if(r.error){ flash('Could not save: ' + r.error.message); $('jfSave').disabled = false; return; }
-        if(id==='new' && $('jfV1') && $('jfV1').value){ try{ await book([r.data], $('jfV1').value, v.calendar_id, $('jfV1t').value); }catch(e){ flash('Job saved, but the first visit wasn\'t booked: ' + e.message); } }
+        if(id==='new' && $('jfV1') && $('jfV1').value){ try{ await bookSpread(r.data, $('jfV1').value, v.calendar_id, $('jfV1t').value); }catch(e){ flash('Job saved, but the first visit wasn\'t booked: ' + e.message); } }
         flash(id==='new' ? (v.round_id ? 'Job added to the round' : 'Job added – it\'s in Jobs → To book until it\'s booked') : 'Job saved');
         const touched = [...new Set([old.round_id, v.round_id].filter(Boolean))];
         if(touched.length){ try{ await loadBase(); for(const rid of touched) await planRound(rounds.find(x=>x.id===rid)); }catch(e){ flash('Could not update the round dates: ' + (e.message||e)); } }
