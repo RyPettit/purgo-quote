@@ -405,6 +405,49 @@ const JOBS = (()=>{
   // open To book with these jobs ticked and the planner open (from a portfolio's Accepted work)
   function planFor(ids){ sel = new Set(ids); spread = spreadDefaults(); sub = 'due'; horizon = 56; if(typeof show==='function') show('jobs'); }
 
+  /* ---------- Day picker: the calendar's next few weeks, to choose a date for one job ----------
+     Shows each working day with what's already booked, when it's free from, how far the job is from
+     the nearest job already that day, and round days. Picking a day fills the date and time. */
+  async function dayPicker(host, o){
+    if(!host) return;
+    const cal = o.cal() || (defCal()||{}).id, job = o.job(), from = o.start || addDays(today(), 1);
+    const startOfDay = '08:30', endOfDay = '16:30', n = 28;
+    host.innerHTML = `<p class="hint" style="margin:0">Loading ${esc(calName(cal) || 'the')} diary…</p>`;
+    const end = addDays(from, n);
+    const {data, error} = await sb.from('visits').select('date,start_time,duration_min,round_date_id,status,jobs(postcode,line)').eq('calendar_id', cal).gte('date', from).lte('date', end).in('status', ['booked','done']).limit(3000);
+    if(error){ host.innerHTML = `<p class="hint">Could not load the diary: ${esc(error.message)}</p>`; return; }
+    const dur = job.duration_min || 30;
+    const days = [];
+    for(let d = from; d <= end; d = addDays(d, 1)){
+      const wd = pd(d).getDay(); if(wd===0 || wd===6) continue;
+      const mine = data.filter(v=>v.date===d);
+      const rd = roundDates.find(x=>x.date===d && (x.calendar_id || (defCal()||{}).id)===cal && x.status!=='cancelled');
+      const round = rd ? ((rounds.find(r=>r.id===rd.round_id)||{}).name || 'Window') : (mine.some(v=>v.round_date_id) ? 'Window' : '');
+      const allDay = mine.some(v=>!v.start_time);
+      const busyTo = mine.filter(v=>v.start_time).reduce((m,v)=>Math.max(m, toMin(v.start_time) + (v.duration_min||30)), 0);
+      const nearest = mine.length && job.postcode ? Math.min(...mine.map(v=>drive(v.jobs||{}, job).min)) : null;
+      const freeM = Math.max(toMin(startOfDay), busyTo + (nearest || 0));
+      const fits = !round && !allDay && freeM + dur <= toMin(endOfDay);
+      days.push({d, mine:mine.length, round, allDay, freeM, nearest, fits, busyTo});
+    }
+    // best fits: free days that already have work nearby, then empty days
+    const ranked = days.filter(x=>x.fits).sort((a,b)=> (a.nearest===null) - (b.nearest===null) || (a.nearest||0)-(b.nearest||0) || a.d.localeCompare(b.d));
+    const best = new Set(ranked.slice(0,3).map(x=>x.d));
+    const t = m => `${pad(Math.floor(m/60))}:${pad(m%60)}`;
+    const cur = o.date();
+    host.innerHTML = `<div class="jb-pick">
+      <div class="jb-pickh"><b>${esc(calName(cal)||'Diary')} · next 4 weeks</b><small class="hint">${fmtHrs(dur/60)} job${job.postcode?' · '+esc(job.postcode):''}. Tap a day to pick it.</small></div>
+      <div class="jb-pickg">${days.map(x=>{
+        const why = x.round ? `${esc(x.round)} round` : x.allDay ? 'All-day booking' : !x.fits ? 'Full' : x.mine ? `${x.mine} booked · free from ${t(up5m(x.freeM))}` : 'Free all day';
+        const near = x.nearest!==null && !x.round ? `<small>${x.nearest<=5?'Same area':`≈ ${x.nearest} min from a job that day`}</small>` : '';
+        return `<button type="button" class="jb-pd ${x.round?'rnd':''} ${!x.fits?'full':''} ${best.has(x.d)?'best':''} ${cur===x.d?'on':''}" data-pd="${x.d}" data-pt="${x.fits ? t(up5m(x.freeM)) : ''}">
+          <b>${fmtDay(x.d)}</b><small>${why}</small>${near}${best.has(x.d)?'<i>Good fit</i>':''}</button>`; }).join('')}</div>
+      <div class="jb-pickf"><button class="linkbtn" type="button" data-pnav="-1" ${from<=addDays(today(),1)?'hidden':''}>‹ Earlier</button><span style="flex:1"></span><button class="linkbtn" type="button" data-pnav="1">Later ›</button></div></div>`;
+    host.querySelectorAll('[data-pd]').forEach(b=> b.onclick = ()=>{ o.pick(b.dataset.pd, b.dataset.pt); host.querySelectorAll('[data-pd]').forEach(x=>x.classList.toggle('on', x===b)); });
+    host.querySelectorAll('[data-pnav]').forEach(b=> b.onclick = ()=>{ let s2 = addDays(from, +b.dataset.pnav * n); if(s2 < addDays(today(),1)) s2 = addDays(today(),1); dayPicker(host, Object.assign({}, o, {start:s2})); });
+  }
+  const up5m = m => Math.ceil(m/5)*5;
+
   /* ---------- Rounds ---------- */
   // A round has a next date and repeats every N weeks from it. The Portal keeps about 6 months of round
   // dates planned: each is one event in Google Calendar, and every customer on the round is booked on it.
@@ -762,7 +805,7 @@ const JOBS = (()=>{
       <label class="f wide">What's included<input id="jfTitle" value="${esc(j.title||'')}" placeholder="e.g. Front & back, conservatory, frames every 3rd clean"></label>
       <label class="f">How often<select id="jfFreq">${freqOpts(j)}</select></label>
       <label class="f">Next due<input id="jfDue" type="date" value="${j.next_due||''}"></label>
-      ${!j.id ? `<label class="f">First visit (optional)<input id="jfV1" type="date"><small class="hint">Books it straight away</small></label><label class="f">First visit time<input id="jfV1t" type="time"></label>` : ''}
+      ${!j.id ? `<label class="f">First visit (optional)<input id="jfV1" type="date"><small class="hint">Books it straight away · <button class="linkbtn" type="button" id="jfV1p">Pick from the diary</button></small></label><label class="f">First visit time<input id="jfV1t" type="time"></label><div class="wide" id="jfPick" hidden></div>` : ''}
       <label class="f">Round<select id="jfRound">${roundOpts(j.round_id)}</select><small class="hint">On a 4-weekly round: 8 weeks = every 2nd round, 12 = every 3rd</small></label>
       <label class="f">Calendar<select id="jfCal">${calOpts(j.calendar_id || (defCal()||{}).id)}</select></label>
       <label class="f">Takes (minutes)<input id="jfDur" type="number" min="5" step="5" value="${j.duration_min||30}"></label>
@@ -797,7 +840,7 @@ const JOBS = (()=>{
           <small>${freqLabel(j.frequency_weeks, j.monthly)}${j.round_id?' · '+esc((rounds.find(r=>r.id===j.round_id)||{}).name||'round'):''} · ${calDot(j.calendar_id)}${esc(calName(j.calendar_id))} · <b class="${j.status==='active'&&!bookedOf(j.id).length&&(!j.next_due||j.next_due<=addDays(today(),horizon))?'jb-od':''}">${jobState(j)}</b></small>${j.notes?`<small>Access: ${esc(j.notes)}</small>`:''}</div>
           <div class="v">${gbp(+j.price||0)}${discText(j)?`<small>${esc(discText(j))}</small>`:''}${+j.first_surcharge>0?`<small>+ ${gbp(+j.first_surcharge)} first clean</small>`:''}</div>
           <div class="qacts">${j.status==='active' ? `${!bookedOf(j.id).length ? `<button class="btn sm pri" type="button" data-jbook="${j.id}">${doneOf(j.id).length?'Book next':'Book'}</button>` : ''}${bookedOf(j.id).length || doneOf(j.id).length ? `<button class="btn sm" type="button" data-jextra="${j.id}" title="Another visit for the same work – the report stays open">+ Another visit</button>` : ''}` : ''}${j.quote_detail ? `<button class="btn sm" type="button" data-jsheet="${j.id}">Job sheet</button>` : ''}<button class="btn sm" type="button" data-jrep="${j.id}">Report</button><button class="btn sm" type="button" data-jedit="${j.id}">Edit</button></div>
-          ${acc.bookFor===j.id ? `<div class="fields jb-move wide"><p class="hint wide" style="margin:0">${acc.bookExtra ? 'Another visit for the same work (e.g. a second day to finish). The job\'s report and photos stay open.' : doneOf(j.id).length ? 'The next visit. The report and photos so far are filed into the work history when you book it.' : 'The first visit for this job.'}</p><label class="f">Date<input type="date" id="jbDate" value="${j.next_due && j.next_due>today() ? j.next_due : addDays(today(),1)}"></label><label class="f">Time<input type="time" id="jbTime"></label><label class="f">Calendar<select id="jbCal">${calOpts(j.calendar_id || (defCal()||{}).id)}</select></label>
+          ${acc.bookFor===j.id ? `<div class="fields jb-move wide"><p class="hint wide" style="margin:0">${acc.bookExtra ? 'Another visit for the same work (e.g. a second day to finish). The job\'s report and photos stay open.' : doneOf(j.id).length ? 'The next visit. The report and photos so far are filed into the work history when you book it.' : 'The first visit for this job.'}</p><label class="f">Date<input type="date" id="jbDate" value="${j.next_due && j.next_due>today() ? j.next_due : addDays(today(),1)}"></label><label class="f">Time<input type="time" id="jbTime"></label><label class="f">Calendar<select id="jbCal">${calOpts(j.calendar_id || (defCal()||{}).id)}</select></label><div class="wide" id="jbPick"></div>
             <div class="vb-actions wide"><button class="btn sm" type="button" id="jbCancel">Cancel</button><button class="btn sm pri" type="button" id="jbGo">${acc.bookExtra?'Add visit':'Book visit'}</button></div></div>` : ''}</div>`).join('')}
       ${!J.jobs.length && acc.editing!=='new' ? `<p class="hint">No jobs yet. Add their regular window clean or a one-off job here${d.quotes.some(q=>q.status==='accepted') ? ', or press Make job on an accepted quote' : ''}.</p>` : ''}
       </div></section>
@@ -816,11 +859,24 @@ const JOBS = (()=>{
     el.querySelectorAll('[data-jbook]').forEach(b=> b.onclick = ()=>{ acc.bookFor = acc.bookFor===b.dataset.jbook && !acc.bookExtra ? null : b.dataset.jbook; acc.bookExtra = false; again(true); });
     el.querySelectorAll('[data-jextra]').forEach(b=> b.onclick = ()=>{ acc.bookFor = acc.bookFor===b.dataset.jextra && acc.bookExtra ? null : b.dataset.jextra; acc.bookExtra = true; again(true); });
     if($('jbGo')){
+      const bj = J.jobs.find(x=>x.id===acc.bookFor);
+      const po = {cal:()=>$('jbCal').value, job:()=>bj||{}, date:()=>$('jbDate').value, start: bj && bj.next_due && bj.next_due > today() ? monday(bj.next_due) < addDays(today(),1) ? addDays(today(),1) : monday(bj.next_due) : addDays(today(),1),
+        pick:(d, tm)=>{ $('jbDate').value = d; $('jbTime').value = tm || ''; }};
+      dayPicker($('jbPick'), po);
+      $('jbCal').onchange = ()=> dayPicker($('jbPick'), po);
       $('jbCancel').onclick = ()=>{ acc.bookFor = null; again(true); };
       $('jbGo').onclick = async ()=>{ const j = J.jobs.find(x=>x.id===acc.bookFor); if(!j || !$('jbDate').value) return;
         $('jbGo').disabled = true;
         try{ await book([j], $('jbDate').value, $('jbCal').value, $('jbTime').value, acc.bookExtra); flash(`${acc.bookExtra?'Another visit added':'Booked'} for ${fmtDay($('jbDate').value)}`); acc.bookFor = null; acc.bookExtra = false; }catch(e){ flash('Could not book: ' + e.message); }
         loaded = false; await again(); };
+    }
+    if($('jfV1')){
+      const po = {cal:()=>$('jfCal').value, job:()=>({postcode:fmtPc($('jfPc').value)||'', duration_min:Math.max(5, +$('jfDur').value||30)}), date:()=>$('jfV1').value,
+        pick:(dd, tm)=>{ $('jfV1').value = dd; $('jfV1t').value = tm || ''; }};
+      const open = e=>{ if(e && e.preventDefault && e.target===$('jfV1')) e.preventDefault(); const h = $('jfPick'); if(!h.hidden && e && e.target===$('jfV1p')){ h.hidden = true; return; } h.hidden = false; dayPicker(h, po); };
+      $('jfV1p').onclick = open; $('jfV1').addEventListener('mousedown', open); $('jfV1').addEventListener('focus', ()=>{ if($('jfPick').hidden) open(); });
+      $('jfCal').addEventListener('change', ()=>{ if(!$('jfPick').hidden) dayPicker($('jfPick'), po); });
+      $('jfDur').addEventListener('change', ()=>{ if(!$('jfPick').hidden) dayPicker($('jfPick'), po); });
     }
     if($('jfAddr')) $('jfAddr').onchange = e=>{ const p = (d.props||[]).find(x=>x.id===e.target.value); if(p){ $('jfLine').value = p.line||''; $('jfPc').value = p.postcode||''; } };
     if($('jfRound')) $('jfRound').onchange = e=>{ const r = rounds.find(x=>x.id===e.target.value); if(r){ if(!$('jfFreq').value) $('jfFreq').value = r.monthly ? 'm' : String(r.frequency_weeks); if(r.calendar_id) $('jfCal').value = r.calendar_id; if($('jfSvc').value!=='windows') $('jfSvc').value = 'windows'; } };
