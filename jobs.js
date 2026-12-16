@@ -94,6 +94,8 @@ const JOBS = (()=>{
   // tell the server to copy changed bookings to Google Calendar (quietly; the server also does it every couple of minutes)
   let kickT = null;
   function kick(){ clearTimeout(kickT); kickT = setTimeout(()=>{ if(typeof MAIL!=='undefined' && MAIL.fn) MAIL.fn({action:'calendar_sync'}).catch(()=>{}); }, 1200); }
+  // time off goes to Google Calendar through its own server function
+  function kickBlocks(){ setTimeout(()=>{ sb.functions.invoke('calendar-blocks', {body:{}}).catch(()=>{}); }, 800); }
 
   // book jobs on a date, one after another from a start time (or all day if no time)
   async function book(list, date, calId, start, extra){
@@ -592,7 +594,9 @@ const JOBS = (()=>{
     blocks = keep;
     return out;
   }
+  let blocksRetried = false;
   function wireOff(){
+    if(!blocksRetried && blocks.some(b=>b.gcal_dirty)){ blocksRetried = true; kickBlocks(); }   // anything not yet in Google Calendar
     if($('boNew')) $('boNew').onclick = ()=>{ blockForm = {type:'holiday', calendar_id:(defCal()||{}).id, start_date:addDays(today(),1), end_date:addDays(today(),1), all_day:true, repeat_weeks:1}; blockClash = null; render(); };
     root().querySelectorAll('[data-boedit]').forEach(r=> r.onclick = ()=>{ const b = blocks.find(x=>x.id===r.dataset.boedit); if(!b) return; blockForm = Object.assign({}, b, {type:typeOf(b)}); blockClash = null; render(); window.scrollTo(0,0); });
     if($('boClashX')) $('boClashX').onclick = ()=>{ blockClash = null; render(); };
@@ -605,7 +609,7 @@ const JOBS = (()=>{
       if(!confirm('Delete this time off? It comes out of the Google Calendar too.')) return;
       const {error} = await sb.from('diary_blocks').delete().eq('id', blockForm.id);
       if(error){ flash('Could not delete: ' + error.message); return; }
-      kick(); blockForm = null; await loadBase(); render(); flash('Time off deleted');
+      kickBlocks(); blockForm = null; await loadBase(); render(); flash('Time off deleted');
     };
     $('boSave').onclick = async ()=>{
       readBlockForm(); const f = blockForm, t = f.type;
@@ -619,7 +623,7 @@ const JOBS = (()=>{
       $('boSave').disabled = true;
       const r = f.id ? await sb.from('diary_blocks').update(row).eq('id', f.id).select().single() : await sb.from('diary_blocks').insert(Object.assign(row, {created_by_name:ME.name})).select().single();
       if(r.error){ flash('Could not save: ' + r.error.message); $('boSave').disabled = false; return; }
-      kick();
+      kickBlocks();
       const list = await findClashes(r.data);
       blockForm = null; blockClash = list.length ? {n:list.length, list} : null;
       await loadBase(); render();

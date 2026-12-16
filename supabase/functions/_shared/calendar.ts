@@ -36,7 +36,6 @@ export async function setupCalendars(db: SupabaseClient, token: string) {
       // a new calendar: every booking for this person needs sending to it
       await db.from("visits").update({ gcal_dirty: true }).eq("calendar_id", c.id).neq("status", "cancelled");
       await db.from("round_dates").update({ gcal_dirty: true }).eq("calendar_id", c.id).neq("status", "cancelled");
-      await db.from("diary_blocks").update({ gcal_dirty: true }).eq("calendar_id", c.id);
     }
     try { await gcal(token, `/users/me/calendarList/${encodeURIComponent(id!)}?colorRgbFormat=true`, { method: "PATCH", body: JSON.stringify({ backgroundColor: c.colour || "#4a86e8", foregroundColor: "#ffffff", selected: true }) }); } catch { /* colour is cosmetic */ }
     if (c.share_with) await gcal(token, `/calendars/${encodeURIComponent(id!)}/acl?sendNotifications=true`, { method: "POST", body: JSON.stringify({ role: "writer", scope: { type: "user", value: c.share_with } }) });
@@ -129,51 +128,7 @@ export async function syncVisits(db: SupabaseClient, token: string, limit = 150)
     }
   }
   const r = await syncRoundDates(db, token, byId, def);
-  const b = await syncBlocks(db, token, byId, def);
-  return { sent: sent + r.sent + b.sent, removed: removed + r.removed + b.removed, failed: failed + r.failed + b.failed };
-}
-
-// time blocked off in someone's diary: one event each (a repeating block as a repeating event)
-const BLOCK_KIND: Record<string, string> = { holiday: "Holiday", off: "Day off", busy: "Unavailable" };
-async function syncBlocks(db: SupabaseClient, token: string, byId: Map<string, string | null>, def: string | null) {
-  let sent = 0, removed = 0, failed = 0;
-  const { data: bs, error } = await db.from("diary_blocks")
-    .select("id,calendar_id,kind,title,all_day,start_date,end_date,start_time,end_time,repeat_weeks,repeat_until,notes,gcal_event_id,gcal_calendar")
-    .eq("gcal_dirty", true).order("start_date").limit(100);
-  if (error) { if (/diary_blocks/.test(error.message)) return { sent, removed, failed }; throw error; }
-  for (const b of (bs || []) as unknown as { id: string; calendar_id: string; kind: string; title: string | null; all_day: boolean; start_date: string; end_date: string; start_time: string | null; end_time: string | null; repeat_weeks: number | null; repeat_until: string | null; notes: string | null; gcal_event_id: string | null; gcal_calendar: string | null }[]) {
-    const target = byId.get(b.calendar_id) || def;
-    const del = async () => { if (b.gcal_event_id && b.gcal_calendar) { try { await gcal(token, `/calendars/${encodeURIComponent(b.gcal_calendar)}/events/${encodeURIComponent(b.gcal_event_id)}`, { method: "DELETE" }); } catch (e) { if (!gone(e)) throw e; } } };
-    try {
-      if (!target) { await db.from("diary_blocks").update({ gcal_dirty: false, gcal_error: "Calendars not set up yet" }).eq("id", b.id); continue; }
-      const ev: Record<string, unknown> = {
-        summary: `⛔ ${b.title || BLOCK_KIND[b.kind] || "Unavailable"}`,
-        description: [b.notes || null, "Blocked off in the Portal: no work is booked in this time.", `Open in the Portal: ${portalUrl()}/#jobs`].filter(Boolean).join("\n"),
-        extendedProperties: { private: { purgoBlock: b.id } },
-        transparency: "opaque",
-        colorId: "8",
-        reminders: { useDefault: false, overrides: [] },
-      };
-      if (b.all_day) { ev.start = { date: b.start_date }; ev.end = { date: nextDay(b.end_date) }; }
-      else {
-        ev.start = { dateTime: `${b.start_date}T${hhmm(b.start_time)}:00`, timeZone: TZ };
-        ev.end = { dateTime: `${b.start_date}T${hhmm(b.end_time)}:00`, timeZone: TZ };
-      }
-      if (b.repeat_weeks) ev.recurrence = [`RRULE:FREQ=WEEKLY;INTERVAL=${b.repeat_weeks}${b.repeat_until ? `;UNTIL=${b.repeat_until.replace(/-/g, "")}${b.all_day ? "" : "T235959Z"}` : ""}`];
-      let eid: string | null = null;
-      if (b.gcal_event_id && b.gcal_calendar === target) {
-        try { const r = await gcal(token, `/calendars/${encodeURIComponent(target)}/events/${encodeURIComponent(b.gcal_event_id)}`, { method: "PUT", body: JSON.stringify(ev) }); eid = r.id; }
-        catch (e) { if (!gone(e)) throw e; }
-      } else await del();
-      if (!eid) { const r = await gcal(token, `/calendars/${encodeURIComponent(target)}/events`, { method: "POST", body: JSON.stringify(ev) }); eid = r.id; }
-      await db.from("diary_blocks").update({ gcal_event_id: eid, gcal_calendar: target, gcal_dirty: false, gcal_error: null, gcal_synced_at: new Date().toISOString() }).eq("id", b.id);
-      sent++;
-    } catch (e) {
-      failed++;
-      await db.from("diary_blocks").update({ gcal_error: String((e as Error).message).slice(0, 300) }).eq("id", b.id);
-    }
-  }
-  return { sent, removed, failed };
+  return { sent: sent + r.sent, removed: removed + r.removed, failed: failed + r.failed };
 }
 
 const hhmm = (t: string | null) => (t || "").slice(0, 5);
