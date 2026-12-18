@@ -1260,7 +1260,7 @@ function syncEditing(){
   if(typeof WEBSITE!=='undefined') WEBSITE.showForQuote(editing && editing.id);
 }
 /* ---------- Admin: a settings menu, each section opened on its own (#admin/<section>) ---------- */
-const ADMIN_SECS = {business:'Your business', pricing:'Prices and costs', email:'Email', invoicing:'Invoicing and payments', reminders:'Customer messages', growth:'Reviews & repeat work', letters:'Intro letters', website:'Website enquiries', staff:'Staff'};
+const ADMIN_SECS = {business:'Your business', pricing:'Prices and costs', email:'Email', invoicing:'Invoicing and payments', reminders:'Customer messages', growth:'Reviews & repeat work', letters:'Intro letters', website:'Website enquiries', staff:'Staff', activity:'Activity log'};
 let adminSec = '';
 function adminOpen(sec){
   sec = ADMIN_SECS[sec] ? sec : '';
@@ -1281,6 +1281,7 @@ function adminOpen(sec){
   if(sec==='growth' && typeof GROWTH!=='undefined') GROWTH.renderAdmin();
   if(sec==='letters' && typeof LETTERS!=='undefined') LETTERS.renderAdmin();
   if(sec==='website' && typeof WEBSITE!=='undefined') WEBSITE.renderAdmin();
+  if(sec==='activity') renderActivity();
 }
 document.querySelectorAll('#admHome [data-sec]').forEach(b=> b.onclick = ()=>{ location.hash = '#admin/' + b.dataset.sec; });
 $('admBack').onclick = ()=>{ location.hash = '#admin'; };
@@ -1299,6 +1300,7 @@ function show(view, sub){
   $('net').hidden = ROLE==='customer';
   const want = '#' + view + (view==='admin' && ADMIN_SECS[sub] ? '/' + sub : '');
   if(view!=='login' && location.hash!==want) history.replaceState(null,'',want);
+  if(ME && view!=='login') logView(view==='admin' && sub ? 'admin/' + sub : view);
   if(view==='quotes'){ loadQuotes(); syncQuoteBtns(); }
   if(view==='portfolio' && typeof PORTFOLIO!=='undefined') PORTFOLIO.onShow();
   if(view==='portal' && typeof PORTAL!=='undefined') PORTAL.onShow();
@@ -1351,6 +1353,7 @@ $('loginForm').addEventListener('submit', async e=>{
   $('lgBtn').disabled = false; $('lgBtn').textContent = 'Sign in';
   if(error){ loginMsg(/invalid/i.test(error.message) ? 'That email and password do not match. Check them and try again.' : error.message); return; }
   $('lgPass').value = '';
+  justSignedIn = true;
   await enter(data.user);
 });
 $('lgForgot').onclick = async ()=>{
@@ -1448,6 +1451,7 @@ async function enter(user){
   makeRef();
   setTimeout(()=>checkFollowUps(true), 1500);
   const [v, sub] = location.hash.slice(1).split('/');
+  logView(justSignedIn ? 'signin' : 'open'); justSignedIn = false;
   show(VIEWS.includes(v) && v!=='login' ? v : 'home', sub);
   render();
   if(typeof MAIL!=='undefined') MAIL.start();
@@ -1790,7 +1794,7 @@ document.addEventListener('click', async e=>{
   b.disabled = false;
   if(error || !data){ flash('Could not open: ' + (error ? (isNetErr(error)?'no connection':error.message) : 'quote not found')); return; }
   refStr = data.ref; quoteNo = data.quote_no; pricing = {status:data.status||'draft', snap:(data.state&&data.state.pricedWith)||null, current:false}; restore(data.state); editing = {id:data.id, ref:data.ref}; syncEditing(); showQuoteAccount(data.account_id); showQuoteSite(data.portfolio_site_id);
-  show('quote'); flash(`Opened ${fullRef()}`);
+  show('quote'); flash(`Opened ${fullRef()}`); logView('quote', `${fullRef()} ${data.customer||''}`.trim(), data.id);
   // admin: refresh the profit with today's costs (a locked quote's price doesn't change)
   if(ROLE==='admin' && (isLocked() || !(data.quote_costs && (Array.isArray(data.quote_costs) ? data.quote_costs.length : true)))){
     sb.from('quote_costs').upsert(Object.assign({quote_id:data.id}, costRecord(last||calc()))).then(()=>{});
@@ -1916,3 +1920,111 @@ async function boot(){
 boot();
 
 ['input','click','change'].forEach(ev=> $('coRams').addEventListener(ev, ()=>{ ramsTouched = true; }, true));
+
+/* ---------- Activity log: what each person did (Admin → Activity log) ---------- */
+// screens opened are recorded through log_view (the server skips a repeat of the same screen within 2 minutes)
+let justSignedIn = false, lastViewLog = {k:'', t:0}, actState = {day:'', who:'', views:true};
+const VIEW_NAMES = {home:'Home', today:'Today', quotes:'Quotes', quote:'Quote tool', accounts:'Accounts', jobs:'Jobs', invoices:'Invoices', portfolio:'Portfolios',
+  marketing:'Marketing', measure:'Measure', admin:'Admin', portal:'Customer view', signin:'Signed in', open:'Opened the Portal', account:'Account'};
+function logView(screen, detail, rec){
+  if(!sb || !ME || ROLE==='customer') return;
+  const k = screen + '|' + (rec||''); if(lastViewLog.k===k && Date.now() - lastViewLog.t < 60e3) return;
+  lastViewLog = {k, t:Date.now()};
+  try{ sb.rpc('log_view', {p_screen:screen, p_detail:detail || VIEW_NAMES[screen] || (/^admin\//.test(screen) ? 'Admin → ' + (ADMIN_SECS[screen.slice(6)]||screen.slice(6)) : screen), p_record:rec||null}).then(()=>{}, ()=>{}); }catch(e){}
+}
+const ACT_NOUN = {quotes:'quote', jobs:'job', visits:'visit', accounts:'account', account_contacts:'contact', addresses:'address', account_comms:'message', invoices:'invoice',
+  invoice_lines:'invoice line', payments:'payment', portfolios:'portfolio', portfolio_sites:'portfolio property', portfolio_visits:'portfolio visit', portfolio_requests:'portfolio request',
+  visit_photos:'photo or file', job_reports:'job report', diary_blocks:'time off', rounds:'round', round_dates:'round date', staff_calendars:'calendar', intro_letters:'intro letter',
+  letter_signers:'letter signer', letter_industries:'letter wording', marketing_sends:'marketing send', marketing_settings:'marketing settings', message_templates:'customer message wording',
+  business_profile:'business details', invoice_settings:'invoice settings', chemicals:'chemical', settings:'prices and costs', profiles:'staff member', website_enquiries:'website enquiry',
+  website_link:'website link', mail_connection:'email connection', accounting_connection:'Sage connection'};
+const ACT_SKIP_FIELDS = ['state','lines','options','worksheet','quote_detail','search','meta','data','html','body'];
+function actWhat(e){
+  const c = e.changes || {}, nw = k => Array.isArray(c[k]) ? c[k][1] : undefined, noun = ACT_NOUN[e.tbl] || (e.tbl||'').replace(/_/g,' ');
+  if(e.action==='view') return {verb:'Opened', what:e.label || VIEW_NAMES[e.tbl] || e.tbl, kind:'view'};
+  if(e.tbl==='account_comms' && e.action==='insert'){
+    const k = c.kind, out = c.direction!=='in';
+    return {verb: k==='email' ? (out ? 'Sent email' : 'Logged email') : k==='sms' ? (out ? 'Sent text' : 'Logged text') : k==='call' ? 'Logged call' : k==='note' ? 'Added note' : 'Logged ' + (k||'message'), what:e.label, kind:'send'};
+  }
+  if(e.tbl==='visits' && e.action==='update'){
+    const s = nw('status');
+    if(s==='done') return {verb:'Marked visit done', what:e.label, kind:'work'};
+    if(s==='skipped') return {verb:'Skipped visit', what:e.label, kind:'work'};
+    if(s==='booked') return {verb:'Re-opened visit', what:e.label, kind:'work'};
+    if(c.date || c.start_time) return {verb:'Moved visit', what:e.label, kind:'work'};
+  }
+  if(e.tbl==='quotes' && e.action==='update' && nw('status')) return {verb:'Marked quote ' + nw('status'), what:e.label, kind:'quote'};
+  if(e.tbl==='invoices' && e.action==='update' && nw('status')==='void') return {verb:'Voided invoice', what:e.label, kind:'money'};
+  const kind = e.tbl==='quotes' ? 'quote' : ['jobs','visits','job_reports','visit_photos','diary_blocks','rounds','round_dates'].includes(e.tbl) ? 'work' : ['invoices','payments','invoice_lines'].includes(e.tbl) ? 'money' : 'other';
+  const verb = e.action==='insert' ? ({visits:'Booked', payments:'Recorded', visit_photos:'Added', account_contacts:'Added', addresses:'Added', job_reports:'Filed'}[e.tbl] || 'Made') + ' ' + noun
+    : e.action==='delete' ? 'Deleted ' + noun : 'Edited ' + noun;
+  return {verb, what:e.label, kind};
+}
+function actChanges(e){
+  if(e.action!=='update' || !e.changes) return '';
+  const fmt = v => v===null || v===undefined || v==='' ? '–' : typeof v==='boolean' ? (v?'yes':'no') : String(v);
+  const parts = Object.keys(e.changes).filter(k=>!ACT_SKIP_FIELDS.includes(k)).map(k=>{
+    const v = e.changes[k], name = k.replace(/_/g,' ');
+    return Array.isArray(v) ? `${name}: ${fmt(v[0])} → ${fmt(v[1])}` : name;
+  });
+  const hidden = Object.keys(e.changes).filter(k=>ACT_SKIP_FIELDS.includes(k));
+  if(hidden.includes('state') || hidden.includes('lines') || hidden.includes('options')) parts.push(e.tbl==='quotes' ? 'the quote\'s work or prices' : 'details');
+  return parts.join(' · ');
+}
+async function renderActivity(){
+  const box = $('actCard'); if(!box || ROLE!=='admin') return;
+  const ukToday = new Date().toLocaleDateString('en-CA', {timeZone:'Europe/London'});
+  if(!actState.day) actState.day = ukToday;
+  if(!box.dataset.wired){
+    box.dataset.wired = '1';
+    box.innerHTML = `<h2>Activity log</h2>
+      <p class="hint">Everything people do in the Portal: what they make, change, delete and send, and the screens and records they open. Automatic work (reminders, Sage, card payments) isn't listed. Several saves to the same thing within 10 minutes show as one line. Kept for 13 months.</p>
+      <div class="fields" style="align-items:end">
+        <label class="f">Day<input type="date" id="actDay"></label>
+        <label class="f">Person<select id="actWho"><option value="">Everyone</option></select></label>
+        <label class="ck" style="margin-bottom:8px"><input type="checkbox" id="actViews" checked> Screens opened</label>
+        <button class="btn" type="button" id="actPrev">← Day before</button><button class="btn" type="button" id="actNext">Next day →</button>
+      </div>
+      <div id="actSum"></div><div id="actList" class="qlist"></div>`;
+    const {data:ppl} = await sb.from('profiles').select('id,name,role').neq('role','customer').order('name');
+    (ppl||[]).forEach(p=> $('actWho').insertAdjacentHTML('beforeend', `<option value="${p.id}">${esc(p.name||'')}</option>`));
+    const shift = d => { const t = new Date(actState.day + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + d); actState.day = t.toISOString().slice(0,10); renderActivity(); };
+    $('actDay').onchange = ()=>{ actState.day = $('actDay').value || ukToday; renderActivity(); };
+    $('actWho').onchange = ()=>{ actState.who = $('actWho').value; renderActivity(); };
+    $('actViews').onchange = ()=>{ actState.views = $('actViews').checked; renderActivity(); };
+    $('actPrev').onclick = ()=> shift(-1); $('actNext').onclick = ()=> shift(1);
+  }
+  $('actDay').value = actState.day; $('actWho').value = actState.who; $('actViews').checked = actState.views;
+  $('actNext').disabled = actState.day >= ukToday;
+  $('actList').innerHTML = '<p class="hint">Loading…</p>'; $('actSum').innerHTML = '';
+  // the UK day, as UTC times (handles summer time)
+  const ukOffset = d => { const s = new Date(d + 'T12:00:00Z').toLocaleString('en-GB', {timeZone:'Europe/London', hour:'2-digit', hourCycle:'h23'}); return +s - 12; };
+  const from = new Date(Date.parse(actState.day + 'T00:00:00Z') - ukOffset(actState.day) * 36e5).toISOString();
+  const to = new Date(Date.parse(from) + 864e5).toISOString();
+  let q = sb.from('activity_log').select('at,first_at,actor_id,actor_name,actor_role,action,tbl,record_id,account_id,label,changes,n').gte('at', from).lt('at', to).neq('actor_role','customer').order('at', {ascending:false}).limit(2000);
+  if(actState.who) q = q.eq('actor_id', actState.who);
+  const {data, error} = await q;
+  if(error){ $('actList').innerHTML = `<p class="note w">Couldn't load the log: ${esc(error.message)}</p>`; return; }
+  const all = data || [], rows = all.filter(e=> actState.views || e.action!=='view');
+  const tm = t => new Date(t).toLocaleTimeString('en-GB', {hour:'2-digit', minute:'2-digit', timeZone:'Europe/London'});
+  // a summary for each person: first and last activity, and what they did
+  const by = {};
+  all.forEach(e=>{
+    const p = by[e.actor_id] || (by[e.actor_id] = {name:e.actor_name, first:e.first_at||e.at, last:e.at, views:0, quote:0, work:0, send:0, money:0, other:0, done:0});
+    if((e.first_at||e.at) < p.first) p.first = e.first_at||e.at; if(e.at > p.last) p.last = e.at;
+    const w = actWhat(e); if(w.kind==='view') p.views++; else p[w.kind]++; if(/done/.test(w.verb)) p.done++;
+  });
+  const people = Object.values(by).sort((a,b)=> a.name.localeCompare(b.name));
+  const dayWords = new Date(actState.day + 'T12:00:00Z').toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long', timeZone:'UTC'});
+  $('actSum').innerHTML = `<h3 style="margin:16px 0 6px">${esc(dayWords)}</h3>` + (people.length ? `<div class="act-sum">${people.map(p=>`<div class="act-p"><b>${esc(p.name)}</b>
+      <small>${tm(p.first)} – ${tm(p.last)}</small>
+      <span>${[p.quote && `${p.quote} quote change${p.quote>1?'s':''}`, p.work && `${p.work} job & visit change${p.work>1?'s':''}${p.done?` (${p.done} done)`:''}`, p.send && `${p.send} message${p.send>1?'s':''} sent or logged`,
+        p.money && `${p.money} invoice & payment change${p.money>1?'s':''}`, p.other && `${p.other} other change${p.other>1?'s':''}`, p.views && `${p.views} screen${p.views>1?'s':''} opened`].filter(Boolean).join(' · ') || 'Nothing'}</span></div>`).join('')}</div>`
+    : `<p class="hint">No activity${actState.who ? ' for this person' : ''} on this day.</p>`);
+  $('actList').innerHTML = rows.map(e=>{
+    const w = actWhat(e), ch = actChanges(e);
+    const span = e.first_at && tm(e.first_at)!==tm(e.at) ? `${tm(e.first_at)}–${tm(e.at)}` : tm(e.at);
+    return `<div class="qitem act-row act-${w.kind}"><div class="m"><b>${esc(w.verb)}</b>${w.what ? ' · ' + esc(w.what) : ''}${e.n>1 ? ` <span class="chip">${e.n} saves</span>` : ''}
+      ${ch ? `<small>${esc(ch)}</small>` : ''}</div><span class="v">${span}</span><span class="act-who">${actState.who ? '' : esc(e.actor_name||'')}</span></div>`;
+  }).join('') || (all.length ? '<p class="hint">Only screens opened on this day. Tick "Screens opened" to see them.</p>' : '');
+}

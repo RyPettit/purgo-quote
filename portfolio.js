@@ -551,9 +551,9 @@ const PORTFOLIO = (()=>{
   }
   // put each new building on the map by its own address (only a precise match close to the group)
   async function locateSubs(list, g){
-    try{ await MEASURE.loadGoogle(); const geo = new google.maps.Geocoder();
+    try{ await MEASURE.loadGoogle();
       for(const s of list){
-        try{ const {results} = await geo.geocode({address:[s.address, s.postcode].filter(Boolean).join(', '), region:'gb'});
+        try{ const {results} = await MEASURE.geocode([s.address, s.postcode].filter(Boolean).join(', '));
           const r = (results||[]).find(x=>x.geometry.location_type==='ROOFTOP' || x.types.some(t=>['premise','subpremise','street_address'].includes(t)));
           if(!r) continue; const l = r.geometry.location, pos = {lat:l.lat(), lng:l.lng()};
           if(g.lat && g.lng && hav({lat:+g.lat, lng:+g.lng}, pos) > 1.5) continue;
@@ -867,7 +867,7 @@ const PORTFOLIO = (()=>{
   async function pinOf(s){
     if(s.lat && s.lng) return {lat:+s.lat, lng:+s.lng};
     await MEASURE.loadGoogle(); const q = [s.address, s.postcode].filter(Boolean).join(', ');
-    const {results} = await new google.maps.Geocoder().geocode({address:q, region:'gb'});
+    const {results} = await MEASURE.geocode(q);
     if(!results || !results[0]) throw new Error('Address not found on the map – pin the building first');
     const l = results[0].geometry.location; s.lat = l.lat(); s.lng = l.lng(); return {lat:s.lat, lng:s.lng};
   }
@@ -944,7 +944,7 @@ const PORTFOLIO = (()=>{
       if(!pos){
         const q = [s.address, s.postcode].filter(Boolean).join(', ');
         if(!q){ msg('Add an address to see the map.'); return; }
-        const {results} = await new google.maps.Geocoder().geocode({address:q, region:'gb'});
+        const {results} = await MEASURE.geocode(q);
         if(!results || !results.length){ msg('Address not found on the map.'); return; }
         pos = results[0].geometry.location.toJSON();
       }
@@ -1098,7 +1098,7 @@ const PORTFOLIO = (()=>{
       f.disabled = true; f.textContent = 'Finding…'; let n = 0;
       try{ await MEASURE.loadGoogle(); const g = new google.maps.Geocoder();
         for(const s of sorted().filter(x=>!ll(x))){ const q = [s.address, s.postcode].filter(Boolean).join(', '); if(!q) continue;
-          try{ const {results} = await g.geocode({address:q, region:'gb'}); if(results && results[0]){ const l = results[0].geometry.location; s.lat = l.lat(); s.lng = l.lng(); saveSite(s, 0); n++; } }catch(e){} }
+          try{ const {results} = await MEASURE.geocode(q); if(results && results[0]){ const l = results[0].geometry.location; s.lat = l.lat(); s.lng = l.lng(); saveSite(s, 0); n++; } }catch(e){} }
       }catch(e){ flash(e.message||String(e)); }
       flash(n ? `${n} found` : 'None could be found – check the addresses'); render();
     };

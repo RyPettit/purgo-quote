@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Purgō Portal">
 <link rel="preload" href="fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="purgo.css?v=97de8f9940">
+<link rel="stylesheet" href="purgo.css?v=2c239cd440">
 </head>
 <body>
 <header class="topbar">
@@ -321,7 +321,7 @@
   </section>
 </main>
 
-<!-- ACCOUNTS (filled by accounts.js?v=df82c71bb5) -->
+<!-- ACCOUNTS (filled by accounts.js?v=2a65a2e6c4) -->
 <main id="view-home" class="wrap" hidden></main>
 
 <main id="view-today" class="wrap" hidden></main>
@@ -331,7 +331,7 @@
 <main id="view-jobs" class="wrap" hidden></main>
 
 <main id="view-invoices" class="wrap" hidden></main>
-<!-- PORTFOLIOS (filled by portfolio.js?v=f6705cc693) -->
+<!-- PORTFOLIOS (filled by portfolio.js?v=a8cb81b5a9) -->
 <main id="view-portfolio" class="wrap" hidden></main>
 <!-- CUSTOMER PORTAL (filled by portal.js?v=6a55dab010) -->
 <main id="view-portal" class="wrap" hidden></main>
@@ -435,6 +435,7 @@
     <button type="button" data-sec="letters"><span class="at"><b>Intro letters</b><small>Letter and email wording for each industry, who letters come from and their signatures</small></span><span class="ch">›</span></button>
     <button type="button" data-sec="website"><span class="at"><b>Website enquiries</b><small>Quote requests from purgo-clean.com, and the key the website uses to send them</small></span><span class="ch">›</span></button>
     <button type="button" data-sec="staff"><span class="at"><b>Staff</b><small>Who can log in, and switching people off</small></span><span class="ch">›</span></button>
+    <button type="button" data-sec="activity"><span class="at"><b>Activity log</b><small>What each person did in the Portal, day by day: what they made, changed, sent and opened</small></span><span class="ch">›</span></button>
   </nav>
   <div class="admin-grid adm-sec" data-sec="business" hidden><section class="card" id="bizCard"></section></div>
   <div class="admin-grid adm-sec" data-sec="pricing" hidden>
@@ -469,6 +470,7 @@
   <div class="admin-grid adm-sec" data-sec="growth" hidden><section class="card" id="growCard"></section></div>
   <div class="admin-grid adm-sec" data-sec="letters" hidden><section class="card" id="letCard"></section></div>
   <div class="admin-grid adm-sec" data-sec="website" hidden><section class="card" id="webCard"></section></div>
+  <div class="adm-sec" data-sec="activity" hidden><section class="card" id="actCard"></section></div>
   <div class="admin-grid adm-sec" data-sec="staff" hidden>
   <section class="card">
     <h2>Staff</h2>
@@ -481,11 +483,11 @@
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="config.js"></script>
 <script src="vendor/supabase-2.117.3.js"></script>
-<script src="purgo.js?v=8cff1feb2c"></script>
-<script src="measure.js?v=f88bc2a42d"></script>
-<script src="portfolio.js?v=f6705cc693"></script>
+<script src="purgo.js?v=17a40924ec"></script>
+<script src="measure.js?v=aebc3038fa"></script>
+<script src="portfolio.js?v=a8cb81b5a9"></script>
 <script src="mail.js?v=71f000e80a"></script>
-<script src="accounts.js?v=df82c71bb5"></script>
+<script src="accounts.js?v=2a65a2e6c4"></script>
 <script src="jobs.js?v=3b4b166789"></script>
 <script src="invoices.js?v=49043cef7d"></script>
 <script src="reminders.js?v=b27dbacd9a"></script>

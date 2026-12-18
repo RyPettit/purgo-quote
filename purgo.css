@@ -851,3 +851,11 @@ body.jr-open{overflow:hidden}
 /* time off in the diary */
 .jb-offs{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px}
 .jb-off{display:inline-flex;align-items:center;gap:4px;font-size:.8rem;padding:3px 8px;border-radius:999px;background:var(--bg);border:1px dashed var(--line);color:var(--muted)}
+/* Admin → Activity log */
+.act-sum{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;margin-bottom:10px}
+.act-p{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.act-p small{color:var(--muted);font-family:var(--f-mono);font-size:.78rem}
+.act-p span{font-size:.85rem}
+.act-row .act-who{color:var(--muted);font-size:.82rem;min-width:60px;text-align:right}
+.act-row.act-view b{font-weight:500;color:var(--muted)}
+.act-row.act-send b{color:var(--brand)}
