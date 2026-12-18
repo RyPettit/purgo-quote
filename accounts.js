@@ -222,6 +222,7 @@ const ACCOUNTS = (()=>{
     try{ await loadDetail(id); }
     catch(e){ root().innerHTML = `<section class="card"><p class="note b">${esc(isNetErr(e)?'Could not reach the server. Check your connection.':e.message||e)}</p><button class="btn" type="button" id="acBack">Back to accounts</button></section>`; $('acBack').onclick = back; return; }
     renderDetail(); window.scrollTo(0,0);
+    if(typeof logView==='function' && detail && detail.acc) logView('account', `${detail.acc.name||''} (AC-${detail.acc.account_no||''})`, id);
   }
   function tabFromSession(id){ try{ const t = JSON.parse(sessionStorage.getItem('acTab')||'{}'); return t.id===id ? t.tab : 'overview'; }catch(e){ return 'overview'; } }
   function setTab(t){ tab = t; try{ sessionStorage.setItem('acTab', JSON.stringify({id:cur, tab:t})); }catch(e){} renderDetail(); }
