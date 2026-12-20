@@ -1,5 +1,5 @@
--- Purgō: patio re-grouting after a pressure wash. Like kiln sand: staff see the selling price per bag (groutBagSell),
--- never the cost or markup. Starting figures: £45 per 14 kg bag, covers 20 m², about 1 hour per 20 m² per worker,
+-- Purgō: patio re-grouting after a pressure wash. Like kiln sand: staff see the selling price per tub (groutBagSell),
+-- never the cost or markup. Starting figures: £45 per 14 kg tub, covers 20 m², about 1 hour per 20 m² per worker,
 -- 20% markup (Admin → Prices and costs → Grout). Safe to re-run: figures already saved are kept.
 
 update public.settings set value = jsonb_build_object('groutBag', 45, 'groutCover', 20, 'groutRate', 20, 'groutMarkup', 20) || value where key = 'rates';

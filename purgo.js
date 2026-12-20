@@ -27,7 +27,7 @@ const RATE_GROUPS = [
   ['Travel & fuel',[['freeMiles','Free travel radius (miles)'],['perMile','Travel charge £/mile beyond radius'],['roadFactor','Road distance factor'],['avgMph','Average travel speed mph'],['vanMpg','Van mpg (Transit Custom)'],['rigLph','Pressure washer petrol L/hr']]],
   ['Pressure washing',[['pwRate','Wash & slurry £/m²'],['heavySoil','Heavy soiling uplift £/m²'],['pwMin','Pressure washing minimum £'],['pwSetupTime','Set-up & pack-down time (h, not billed)'],['sf_block','Block paving m²/hr'],['sf_concrete','Concrete m²/hr'],['sf_tarmac','Tarmac m²/hr'],['sf_stone','Natural stone m²/hr'],['sf_imprint','Imprinted concrete m²/hr'],['sf_porcelain','Porcelain m²/hr'],['sf_deck','Decking m²/hr']]],
   ['Sand',[['sandBag','Kiln sand 25kg bag £'],['sandCover','m² per bag (refill)'],['sandRate','Sand brushing m²/hr per worker'],['sandMarkup','Sand markup %']]],
-  ['Patio grout',[['groutBag','Patio grout 14kg bag £'],['groutCover','m² per bag'],['groutRate','Grouting m²/hr per worker'],['groutMarkup','Grout markup %']]],
+  ['Patio grout',[['groutBag','Patio grout 14kg tub £'],['groutCover','m² per tub'],['groutRate','Grouting m²/hr per worker'],['groutMarkup','Grout markup %']]],
   ['Gutters',[['gutRate','Survey & clear £/m (1–2 storey)'],['gutRate3','Survey & clear £/m (3 storey)'],['gutMin','Gutter minimum £'],['guard','Downpipe guard £ each'],['fascia','Fascia & soffit £/m'],['gutSetup','Set-up & pack-down (h, billed)'],['gutSpeed','Clear speed m/hr (1–2 storey)'],['gutSpeed3','Clear speed m/hr (3 storey)'],['fasSpeed','Fascia speed m/hr']]],
   ['Windows',[['perWin','Per window £'],['priceT','Terrace £'],['priceS','Semi £'],['priceD','Detached £'],['stdT','Windows in std terrace'],['stdS','Windows in std semi'],['stdD','Windows in std detached'],['sillT','Sills & doors, terrace £'],['sillS','Sills & doors, semi £'],['sillD','Sills & doors, detached £'],['firstClean','First clean uplift %'],['winMins','Minutes per window'],['winSetup','Set-up minutes (not billed)'],['waterPerWin','Litres per window'],['waterCost','Pure water £/litre']]],
   ['Roof',[['scrape','Scraping £/m²'],['lpw','Low pressure wash £/m²'],['steepUp','Steep pitch uplift %'],['mossModUp','Moderate moss uplift %'],['mossHeavyUp','Heavy moss uplift %'],['roofSetup','Set-up & pack-down (h, billed)'],['scrapeRate','Scraping m²/hr per worker'],['lpwRate','LP wash m²/hr'],['towerDay','Scaffold tower £/day'],['towerErect','Tower erect (h per position)'],['towerDismantle','Tower dismantle (h per position)']]],
@@ -335,12 +335,12 @@ function calcNow(){
         if(!s[2]) o.warn.push(['w', `${r.name}: re-sanding is unusual on ${s[0].toLowerCase()}. Check it has sanded joints.`]);
       }
       if(r.grout){
-        // brush-in patio grout after the wash: whole bags (an opened bag doesn't keep), labour at the ancillary rate
+        // brush-in patio grout after the wash: whole tubs (an opened tub doesn't keep), labour at the ancillary rate
         const cover = R.groutCover || DEF.groutCover, bags = Math.ceil(sqm / cover), costBag = R.groutBag!=null ? R.groutBag : DEF.groutBag;
         const matc = bags*costBag, sellBag = groutSell(R), gH = sqm/(R.groutRate || DEF.groutRate);
         o.cost.grout += matc; wh += gH;
-        o.mats.push({group:g.name, name:'Patio grout (14 kg bags)', qty:bags, unit:'bags', cost:round2(matc), use:r.name});
-        line(g, `${r.name}: re-grout joints`, bags*sellBag + gH*L, `${bags} × 14kg bag${bags>1?'s':''} at ${gbp(sellBag)} (${cover} m² each) + ${gH.toFixed(1)}h grouting`);
+        o.mats.push({group:g.name, name:'Patio grout (14 kg tubs)', qty:bags, unit:'tubs', cost:round2(matc), use:r.name});
+        line(g, `${r.name}: re-grout joints`, bags*sellBag + gH*L, `${bags} × 14kg tub${bags>1?'s':''} at ${gbp(sellBag)} (${cover} m² each) + ${gH.toFixed(1)}h grouting`);
         if(!['stone','porcelain','concrete'].includes(r.surf)) o.warn.push(['w', `${r.name}: re-grouting is for patio slabs. ${s[0]} ${r.surf==='block' ? 'has sanded joints: use re-sand instead.' : 'doesn\'t usually have grouted joints.'}`]);
         if(r.sand) o.warn.push(['w', `${r.name}: both re-sand and re-grout are ticked. Joints are usually one or the other.`]);
       }
