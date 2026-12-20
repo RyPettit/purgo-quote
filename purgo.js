@@ -5,6 +5,10 @@ const DEF = {
   sf_block:55, sf_concrete:70, sf_tarmac:55, sf_stone:40, sf_imprint:60, sf_porcelain:65, sf_deck:35,
   sandBag:5.49, sandCover:10, sandRate:80, sandMarkup:20,
   groutBag:45, groutCover:20, groutRate:20, groutMarkup:20,
+  // render soft wash: measured jobs at swRate £/m²; standard properties at a set price (swP_*), with the usual render area (swA_*) used to plan time and chemicals
+  swRate:6.5, swSpeed:25, swSetupTime:0.75, swChem:0.20,
+  swP_T2:295, swP_T3:455, swP_S2:620, swP_S3:945, swP_D2:910, swP_D3:1365, swP_B:490,
+  swA_T2:45, swA_T3:70, swA_S2:95, swA_S3:145, swA_D2:140, swA_D3:210, swA_B:75,
   chemLabour:0.50, chemApp:200,
   gutRate:3.00, gutRate3:4.00, gutMin:60, guard:8, fascia:4, gutSpeed:40, gutSpeed3:28, fasSpeed:25, gutSetup:0.25,
   perWin:1.5, priceT:13, priceS:15, priceD:20, stdT:8, stdS:10, stdD:14, sillT:5, sillS:8, sillD:12,
@@ -21,6 +25,8 @@ const DEF = {
     {id:'c3',name:'Post-treat / algae inhibitor (TBC)',cost:0,cover:10,markup:0}
   ]
 };
+// standard properties for render soft wash: [key, name]
+const SW_TYPES = [['T2','Terrace, 2 storey'],['T3','Terrace, 3 storey'],['S2','Semi-detached, 2 storey'],['S3','Semi-detached, 3 storey'],['D2','Detached, 2 storey'],['D3','Detached, 3 storey'],['B','Bungalow']];
 const RATE_GROUPS = [
   ['Follow-ups',[['fuFirst','First follow-up, days after sending'],['fuAgain','Then follow up again every (days)']]],
   ['Labour & margin',[['labour','Ancillary labour charged £/hr per worker'],['labourPaid','Labour paid £/hr per worker'],['targetMargin','Target margin %'],['dayHours','Working day (hours)'],['minRes','Minimum charge, residential £ (not windows-only jobs)'],['minCom','Minimum charge, commercial £'],['vat','VAT %']]],
@@ -28,6 +34,9 @@ const RATE_GROUPS = [
   ['Pressure washing',[['pwRate','Wash & slurry £/m²'],['heavySoil','Heavy soiling uplift £/m²'],['pwMin','Pressure washing minimum £'],['pwSetupTime','Set-up & pack-down time (h, not billed)'],['sf_block','Block paving m²/hr'],['sf_concrete','Concrete m²/hr'],['sf_tarmac','Tarmac m²/hr'],['sf_stone','Natural stone m²/hr'],['sf_imprint','Imprinted concrete m²/hr'],['sf_porcelain','Porcelain m²/hr'],['sf_deck','Decking m²/hr']]],
   ['Sand',[['sandBag','Kiln sand 25kg bag £'],['sandCover','m² per bag (refill)'],['sandRate','Sand brushing m²/hr per worker'],['sandMarkup','Sand markup %']]],
   ['Patio grout',[['groutBag','Patio grout 14kg tub £'],['groutCover','m² per tub'],['groutRate','Grouting m²/hr per worker'],['groutMarkup','Grout markup %']]],
+  ['Render soft wash',[['swRate','Measured jobs £/m²'],
+    ...SW_TYPES.map(([k,l])=>['swP_'+k, l+' £']), ...SW_TYPES.map(([k,l])=>['swA_'+k, l+': render m² (time & chemicals)']),
+    ['swSpeed','Soft wash m²/hr per worker'],['swSetupTime','Set-up & pack-down (h, not billed)'],['swChem','Chemical cost £/m² (not charged on top)']]],
   ['Gutters',[['gutRate','Survey & clear £/m (1–2 storey)'],['gutRate3','Survey & clear £/m (3 storey)'],['gutMin','Gutter minimum £'],['guard','Downpipe guard £ each'],['fascia','Fascia & soffit £/m'],['gutSetup','Set-up & pack-down (h, billed)'],['gutSpeed','Clear speed m/hr (1–2 storey)'],['gutSpeed3','Clear speed m/hr (3 storey)'],['fasSpeed','Fascia speed m/hr']]],
   ['Windows',[['perWin','Per window £'],['priceT','Terrace £'],['priceS','Semi £'],['priceD','Detached £'],['stdT','Windows in std terrace'],['stdS','Windows in std semi'],['stdD','Windows in std detached'],['sillT','Sills & doors, terrace £'],['sillS','Sills & doors, semi £'],['sillD','Sills & doors, detached £'],['firstClean','First clean uplift %'],['winMins','Minutes per window'],['winSetup','Set-up minutes (not billed)'],['waterPerWin','Litres per window'],['waterCost','Pure water £/litre']]],
   ['Roof',[['scrape','Scraping £/m²'],['lpw','Low pressure wash £/m²'],['steepUp','Steep pitch uplift %'],['mossModUp','Moderate moss uplift %'],['mossHeavyUp','Heavy moss uplift %'],['roofSetup','Set-up & pack-down (h, billed)'],['scrapeRate','Scraping m²/hr per worker'],['lpwRate','LP wash m²/hr'],['towerDay','Scaffold tower £/day'],['towerErect','Tower erect (h per position)'],['towerDismantle','Tower dismantle (h per position)']]],
@@ -35,7 +44,7 @@ const RATE_GROUPS = [
 ];
 const SURF = {block:['Block paving','sf_block',1],concrete:['Concrete','sf_concrete',0],tarmac:['Tarmac','sf_tarmac',0],stone:['Natural stone / Indian sandstone','sf_stone',1],imprint:['Imprinted concrete','sf_imprint',0],porcelain:['Porcelain','sf_porcelain',1],deck:['Decking','sf_deck',0]};
 // discount fields on each quote section: [field key, which quote group it comes off]
-const DISC = [['Pw', n=>n==='Pressure washing'], ['Gt', n=>n==='Gutters'], ['Wn', n=>n.startsWith('Windows')], ['Rf', n=>n==='Roof cleaning'], ['Cx', n=>n==='Access & site conditions']];
+const DISC = [['Pw', n=>n==='Pressure washing'], ['Gt', n=>n==='Gutters'], ['Wn', n=>n.startsWith('Windows')], ['Rf', n=>n==='Roof cleaning'], ['Sw', n=>n==='Render soft wash'], ['Cx', n=>n==='Access & site conditions']];
 const CX = [
   ['cx_hose','Hose / reel run over 30 m from van'],['cx_parking','Restricted parking / unloading'],['cx_narrow','Narrow or gated side access'],['cx_steps','Steps, slopes or levels'],
   ['cx_move','Cars, furniture or pots to move'],['cx_weeds','Heavy weeds to remove first'],['cx_stain','Oil, rust or gum spot treatment'],['cx_water','No outside tap (bring water)']
@@ -49,7 +58,7 @@ const esc = s => String(s??'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>
 const normPc = s => String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const fmtPc = s => { const n = normPc(s); return n.length>=5 ? n.slice(0,-3)+' '+n.slice(-3) : n; };
 
-const COST_KEYS = ['labourPaid','targetMargin','sandBag','sandMarkup','groutBag','groutMarkup','vanMpg','rigLph','waterCost'];
+const COST_KEYS = ['labourPaid','targetMargin','sandBag','sandMarkup','groutBag','groutMarkup','vanMpg','rigLph','waterCost','swChem'];
 const clone = x => JSON.parse(JSON.stringify(x));
 let R = clone(DEF), ROLE = null, ME = null, ratesDirty = false, removedChems = [];
 // Price list changes save themselves a moment after you stop typing (and straight away if the app is closed or hidden).
@@ -77,7 +86,7 @@ let ramsTouched = false;
 function autoRams(){
   if(ramsTouched) return;
   const on = id => $(id) && $(id).checked;
-  const windowsOnly = on('on-wn') && !on('on-pw') && !on('on-gt') && !on('on-rf');
+  const windowsOnly = on('on-wn') && !on('on-pw') && !on('on-gt') && !on('on-rf') && !on('on-sw');
   $('coRams').checked = !windowsOnly;
 }
 let rfChems = null; // roof chemical treatments (null = not chosen yet, defaults to the usual roof biocide)
@@ -88,6 +97,11 @@ const RF_METHOD = {scrape:'Scrape & moss removal', lpw:'Low pressure wash', both
 const newRf = (n) => ({name: n===1 ? 'Main roof' : 'Roof section '+n, sqm:0, pitch:'std', cover:'concrete', method:'scrape'});
 let rfRows = [Object.assign(newRf(1), {sqm:70})];
 let pwRows = [{name:'Driveway',surf:'block',sqm:0,soil:'normal',sand:true,chems:[]}];
+// Render soft wash measured areas: width × height × how many, less openings (windows, doors). In "standard property" mode they are extras
+// on top of the set price (gate posts, garden walls); in "measured job" mode they are the whole job.
+const newSw = n => ({name: n===1 ? 'Front elevation' : 'Area '+n, w:0, h:0, qty:1, less:0});
+let swRows = [];
+const swM2 = r => Math.max(0, round2((+r.w||0)*(+r.h||0)*Math.max(0, +r.qty||0) - (+r.less||0)));
 
 /* ---------- postcode data ---------- */
 let PC = null; const pcCache = {};
@@ -249,13 +263,29 @@ function renderPw(){
     <button class="btn sm rm" type="button" data-rmpw="${i}">Remove</button></div>`).join('') || '<p class="hint">No areas yet.</p>';
   renderRfChem();
 }
+function renderSw(){
+  const box = $('swRows'); if(!box) return;
+  const meas = $('swMode').value==='measured', ts = $('swType'), cur = ts.value || 'S2';
+  ts.innerHTML = SW_TYPES.map(([k,l])=>`<option value="${k}" ${k===cur?'selected':''}>${l} · ${gbp(+R['swP_'+k]||0)}</option>`).join('');
+  $('swStdBox').hidden = meas;
+  $('swRowsHead').textContent = meas ? 'Areas to clean' : 'Extra areas (gate posts, garden walls, outbuildings)';
+  $('addSw').textContent = meas ? '+ Add area' : '+ Add extra area';
+  box.innerHTML = swRows.map((r,i)=>`<div class="arow">
+    <label class="f">Area<input id="sw_n_${i}" data-si="${i}" data-sw="name" value="${esc(r.name)}"></label>
+    <label class="f">Width (m)<input id="sw_w_${i}" type="number" min="0" step="0.1" inputmode="decimal" data-si="${i}" data-sw="w" value="${r.w}"></label>
+    <label class="f">Height (m)<input id="sw_h_${i}" type="number" min="0" step="0.1" inputmode="decimal" data-si="${i}" data-sw="h" value="${r.h}"></label>
+    <label class="f">How many<input id="sw_q_${i}" type="number" min="1" step="1" inputmode="numeric" data-si="${i}" data-sw="qty" value="${r.qty}"></label>
+    <label class="f">Less openings (m²)<input id="sw_l_${i}" type="number" min="0" step="0.5" inputmode="decimal" data-si="${i}" data-sw="less" value="${r.less}"></label>
+    <label class="f">Total (m²)<input id="sw_m_${i}" readonly tabindex="-1" value="${swM2(r)}"></label>
+    <button class="btn sm rm" type="button" data-rmsw="${i}">Remove</button></div>`).join('') || `<p class="hint">${meas ? 'No areas yet.' : 'None. Add any extra render to clean, such as gate posts.'}</p>`;
+}
 function renderCx(){
   $('cxList').innerHTML = CX.map(([k,l])=>`<label class="ck"><input type="checkbox" id="${k}" data-cx="${k}">${l} <small>+<span data-r="${k}">${R[k]}</span>h</small></label>`).join('');
 }
 function syncSvc(){ document.querySelectorAll('.svc').forEach(s=>{ s.closest('section').querySelector('.svc-body').hidden = !s.checked; }); }
 
 /* ---------- calculation ---------- */
-const TASKW = {wSetup:'Set-up & pack-down', wCx:'Access extras', wTower:'Scaffold tower', wPw:'Pressure washing', wGt:'Gutters', wWn:'Windows', wRf:'Roof cleaning'};
+const TASKW = {wSetup:'Set-up & pack-down', wCx:'Access extras', wTower:'Scaffold tower', wPw:'Pressure washing', wGt:'Gutters', wWn:'Windows', wRf:'Roof cleaning', wSw:'Render soft wash'};
 /* ---------- price lock ----------
    Every save remembers the selling prices used (state.pricedWith). Once a quote is no longer a draft
    (sent, accepted or declined) it keeps those selling prices; costs (wages, fuel, sand and chemical
@@ -472,6 +502,34 @@ function calcNow(){
   $('rfWarn').innerHTML = rfW.map(([c,t])=>`<div class="note ${c}">${t}</div>`).join('');
   o.warn.push(...rfW);
 
+  // Render soft wash: a standard property at its set price, or a measured job at £/m²; measured extras on either
+  if($('on-sw').checked){
+    const g = grp('Render soft wash');
+    const meas = $('swMode').value==='measured', ty = $('swType').value, tn = (SW_TYPES.find(x=>x[0]===ty)||[])[1] || 'Standard property';
+    let area = 0;
+    if(!meas){
+      const a = +R['swA_'+ty] || 0;
+      line(g, `Render soft wash: ${tn.toLowerCase()}`, +R['swP_'+ty] || 0, `Standard ${tn.toLowerCase()} · about ${a} m² of render`);
+      area += a;
+    }
+    swRows.forEach(r=>{
+      const m2 = swM2(r); if(!m2) return;
+      line(g, `${r.name || 'Area'}: render soft wash (${m2} m²)`, m2*R.swRate, `${+r.w} × ${+r.h} m${+r.qty!==1?` × ${+r.qty}`:''}${+r.less?` less ${+r.less} m²`:''} = ${m2} m² × ${gbp(R.swRate)}`);
+      area += m2;
+    });
+    swRows.forEach((r,i)=>{ const el = $('sw_m_'+i); if(el) el.value = swM2(r); });
+    if(area>0){
+      const w = want('wSw', crew);
+      o.setupT += R.swSetupTime;
+      task('sw', 'Render soft wash', area/((R.swSpeed||DEF.swSpeed)*w), w, 3);
+      const cc = area*(R.swChem||0); o.cost.chem += cc;
+      o.mats.push({group:g.name, name:'Soft wash chemicals (biocide + surfactant)', qty:area, unit:'m²', cost:round2(cc), use:'render'});
+      o.notes.push('Render is cleaned by soft washing: a low-pressure biocide wash that kills algae, lichen and black spot without damaging the render. No high pressure is used.');
+      o.notes.push('We protect plants, glass and frames, and rinse them down afterwards. Rust, paint and iron staining are not removed by soft washing and can be quoted separately.');
+    } else if(meas) o.warn.push(['w', 'Render soft wash: add the measurements of each area to price the job.']);
+    if(!meas && /3$/.test(ty) || swRows.some(r=>+r.h>7.5)) o.warn.push(['w', 'Three storey render: check the soft wash lance reaches the top from the ground. If not, it needs a scaffold tower or access equipment: add it as other job costs or an adjustment.']);
+  }
+
   // Conditions
   const cg = grp('Access & site conditions');
   CX.forEach(([k,l])=>{ if($(k).checked){ bill(cg, l, R[k], wCx); task(k, l, R[k], wCx, 1); } });
@@ -564,7 +622,7 @@ function calcNow(){
   if(adj) line(ag, adj<0?'Discount':'Adjustment', adj);
   sub += adj;
   // window cleaning has no minimum charge: commercial jobs with windows, and residential jobs that are windows only
-  const winOnly = $('on-wn').checked && !$('on-pw').checked && !$('on-gt').checked && !$('on-rf').checked;
+  const winOnly = $('on-wn').checked && !$('on-pw').checked && !$('on-gt').checked && !$('on-rf').checked && !$('on-sw').checked;
   const min = ctype==='com' ? ($('on-wn').checked ? 0 : R.minCom) : (winOnly ? 0 : R.minRes);
   // the minimum charge is judged before section discounts, so a discount always comes off the price
   const pre = sub + o.discTotal;
@@ -602,7 +660,7 @@ function calcNow(){
   o.costTotal = o.costs.reduce((s,x)=>s+x[1],0);
   // what each service costs on its own (its labour, materials and petrol), so a job made from part of a quote gets its own
   // costs; set-up, travel, idle time and the van are shared between the jobs (supabase/job-from-quote.sql)
-  const gname = id => ({pw:'Pressure washing', gt:'Gutters', rf:'Roof cleaning', te:'Roof cleaning', td:'Roof cleaning'})[id] || (id==='wn' ? (o.groups.find(g=>/^Windows/.test(g.name))||{}).name : null);
+  const gname = id => ({pw:'Pressure washing', gt:'Gutters', rf:'Roof cleaning', te:'Roof cleaning', td:'Roof cleaning', sw:'Render soft wash'})[id] || (id==='wn' ? (o.groups.find(g=>/^Windows/.test(g.name))||{}).name : null);
   o.byGroup = {};
   o.tasks.forEach(t=>{ const n = gname(t.id); if(n) o.byGroup[n] = (o.byGroup[n]||0) + t.dur*t.w*P; });
   o.mats.forEach(m=>{ if(m.cost) o.byGroup[m.group] = (o.byGroup[m.group]||0) + m.cost; });
@@ -668,16 +726,16 @@ let customNotes = null; // array of lines when edited, otherwise null
 function standardNotes(o){
   const n = [...new Set(o.notes)];
   const has = name => o.groups.some(g=>(g.name===name || g.name.startsWith(name+' –')) && g.lines.length);
-  const pw = has('Pressure washing'), roof = has('Roof cleaning');
+  const pw = has('Pressure washing'), roof = has('Roof cleaning'), render = has('Render soft wash');
   const rows = pw ? pwRows.filter(r=>+r.sqm>0) : [];
-  const chem = rows.some(r=>normRow(r).chems.length) || (roof && chemList('rf').length>0);
+  const chem = rows.some(r=>normRow(r).chems.length) || (roof && chemList('rf').length>0) || render;
   if(pw){
     n.push('Cleaning can reveal damage already there, such as cracked slabs, loose blocks or failing joints. We will point out anything we find, but we cannot be responsible for it.');
     if(rows.some(r=>r.sand)) n.push('Joints are re-sanded with kiln-dried sand. A light top-up may be needed once it settles after rain.');
     if(rows.some(r=>r.grout)) n.push('After washing, the patio joints are re-filled with a brush-in jointing compound. It needs a dry spell to set: please keep off it for 24 hours afterwards, and we may move the date if heavy rain or frost is forecast.');
   }
   // water is needed for washing, gutter flushing and low pressure roof washing (not a scrape-only roof)
-  if(pw || has('Gutters') || (roof && rfRows.some(r=>+r.sqm>0 && r.method!=='scrape'))) n.push('We will need access to an outside tap. Please tell us in advance if there is not one.');
+  if(pw || render || has('Gutters') || (roof && rfRows.some(r=>+r.sqm>0 && r.method!=='scrape'))) n.push('We will need access to an outside tap. Please tell us in advance if there is not one.');
   if(chem) n.push('Treatments keep working after we leave. Moss, algae and black spot can take 6 to 12 weeks to fade fully.');
   if(roof) n.push('We do not repair or replace tiles. Any broken or slipped tiles we find will be photographed and reported to you.');
   if(has('Windows')) n.push('We clean with purified water, so windows can look wet when we leave. They dry spot-free.');
@@ -764,7 +822,7 @@ let lastQuoteModel = null;
    and staff can make a job from some sections only. Each service section keeps its own price; shared charges
    (travel, access, commercial) come with any choice, the minimum charge still applies, then VAT.
    The same sums run in the customer's online quote (q.html) and the quote-public function. */
-const SECTION_RX = /^(Pressure washing|Gutters|Roof cleaning|Windows)/;
+const SECTION_RX = /^(Pressure washing|Gutters|Roof cleaning|Windows|Render soft wash)/;
 const TOPUP = 'Minimum charge top-up';
 // First Clean Surcharge: a regular window clean's one-off charge for the first visit (a line in the Windows section).
 // Any section discount comes off it in proportion. Amounts are before VAT.
@@ -857,11 +915,11 @@ function renderCustomerQuote(o){
 }
 
 /* ---------- save / load ---------- */
-const FORM_SKIP = /^(r_|ch_|pw_)/;
+const FORM_SKIP = /^(r_|ch_|pw_|sw_)/;
 function snapshot(){
   const f = {};
   document.querySelectorAll('.col input[id], .col select[id]').forEach(el=>{ if(FORM_SKIP.test(el.id)) return; f[el.id] = el.type==='checkbox' ? el.checked : el.value; });
-  const out = {form:f, pwRows:JSON.parse(JSON.stringify(pwRows)), rfRows:JSON.parse(JSON.stringify(rfRows)), rfChems:chemList('rf').slice(), ctype, pricedWith: isLocked() ? pricing.snap : priceSnap()};
+  const out = {form:f, pwRows:JSON.parse(JSON.stringify(pwRows)), rfRows:JSON.parse(JSON.stringify(rfRows)), swRows:JSON.parse(JSON.stringify(swRows)), rfChems:chemList('rf').slice(), ctype, pricedWith: isLocked() ? pricing.snap : priceSnap()};
   if(customNotes!==null) out.notes = customNotes.slice();
   if(window.PURGO_MEASURE && typeof MEASURE!=='undefined'){ const m = MEASURE.snapshot(); if(m.length) out.measures = m; }
   return out;
@@ -877,6 +935,7 @@ function restore(s){
   const f0 = s.form || {};
   rfRows = Array.isArray(s.rfRows) && s.rfRows.length ? s.rfRows.map(r=>Object.assign(newRf(1), r))
     : [Object.assign(newRf(1), {sqm: f0.rfA!=null ? +f0.rfA||0 : 70, pitch: f0.rfP||'std', cover: f0.rfT||'concrete', method: f0.rfM||'scrape'})];
+  swRows = Array.isArray(s.swRows) ? s.swRows.map(r=>Object.assign(newSw(2), r)) : [];
   customNotes = Array.isArray(s.notes) ? s.notes.slice() : null;
   rfChems = Array.isArray(s.rfChems) ? s.rfChems.slice() : (s.form && s.form.rfChem ? [s.form.rfChem] : []);
   if(window.PURGO_MEASURE && typeof MEASURE!=='undefined') MEASURE.restore(s.measures||[]);
@@ -885,7 +944,7 @@ function restore(s){
   $('email').value = ''; $('wnPrice').value = 'builder'; $('wnOwn').value = 0; $('wnFreq').value = '4'; $('wnFcOn').checked = false; $('wnFcT').value = 'pct'; $('wnFcV').value = R.firstClean;   // quotes saved before own-price existed used the builder
   Object.entries(s.form||{}).forEach(([id,v])=>{ const el=$(id); if(!el) return; if(el.type==='checkbox') el.checked=!!v; else el.value=v; });
   ramsTouched = true;   // a saved quote keeps the RAMS choice it was saved with
-  syncSvc(); resolvePc(); render();
+  renderSw(); syncSvc(); resolvePc(); render();
 }
 $('qNotes').addEventListener('input', e=>{ e.stopPropagation(); customNotes = $('qNotes').value.split('\n').map(x=>x.replace(/^\s*[•\-*]\s*/, '').trim()).filter(Boolean); render(); });
 // pressing Enter in the notes box starts the next note with a bullet
@@ -1008,15 +1067,17 @@ function flash(t){ const m=$('toast'); m.textContent=t; m.hidden=false; clearTim
 /* ---------- events ---------- */
 document.addEventListener('input', e=>{
   const t = e.target;
-  if(t.dataset.rk){ const v=parseFloat(t.value); if(!isNaN(v)){ R[t.dataset.rk]=v; markRatesDirty(); document.querySelectorAll(`[data-r="${t.dataset.rk}"]`).forEach(el=>el.textContent=v); if(t.dataset.rk==='chemApp') renderChems(); } }
+  if(t.dataset.rk){ const v=parseFloat(t.value); if(!isNaN(v)){ R[t.dataset.rk]=v; markRatesDirty(); document.querySelectorAll(`[data-r="${t.dataset.rk}"]`).forEach(el=>el.textContent=v); if(t.dataset.rk==='chemApp') renderChems(); if(/^swP_/.test(t.dataset.rk)) renderSw(); } }
   else if(t.dataset.cf){ const c=R.chems[+t.dataset.ci]; c[t.dataset.cf] = t.dataset.cf==='name' ? t.value : t.dataset.cf==='app' ? (parseFloat(t.value)>0 ? parseFloat(t.value) : null) : (parseFloat(t.value)||0); markRatesDirty(); if(t.dataset.cf==='name') refreshChemSelects(); }
   else if(t.dataset.f){ const r=pwRows[+t.dataset.i]; r[t.dataset.f] = t.type==='checkbox' ? t.checked : t.value; }
   else if(t.dataset.rf){ const r=rfRows[+t.dataset.ri]; if(r) r[t.dataset.rf] = t.value; }
+  else if(t.dataset.sw){ const r=swRows[+t.dataset.si]; if(r) r[t.dataset.sw] = t.dataset.sw==='name' ? t.value : (parseFloat(t.value)||0); }
   if(t.id==='pc') resolvePc();
   if(t.id==='diesel'||t.id==='petrol') markRatesDirty();
   render();
 });
 document.addEventListener('change', e=>{ const rt = e.target;
+  if(rt.id==='swMode'){ if(rt.value==='measured' && !swRows.length) swRows.push(newSw(1)); renderSw(); render(); return; }
   if(rt.dataset && rt.dataset.rf){ const r = rfRows[+rt.dataset.ri]; if(r){ r[rt.dataset.rf] = rt.value;
     // a felt / membrane section can't be scraped: switch it to low pressure wash
     if(rt.dataset.rf==='cover' && rt.value==='flat' && r.method!=='lpw'){ r.method = 'lpw'; renderRf(); } } render(); return; }
@@ -1025,10 +1086,12 @@ document.addEventListener('click', e=>{
   const t = e.target;
   if(t.dataset.rmchem!==undefined){ const [k, id] = t.dataset.rmchem.split('|'); const l = chemList(k); const j = l.indexOf(id); if(j>=0) l.splice(j,1); if(k==='rf') renderRfChem(); else renderPw(); render(); }
   if(t.dataset.rmpw!==undefined){ pwRows.splice(+t.dataset.rmpw,1); renderPw(); render(); }
+  if(t.dataset.rmsw!==undefined){ swRows.splice(+t.dataset.rmsw,1); renderSw(); render(); }
   if(t.dataset.rmrf!==undefined){ rfRows.splice(+t.dataset.rmrf,1); if(!rfRows.length) rfRows=[newRf(1)]; renderRf(); render(); }
   if(t.dataset.delchem!==undefined){ const id=R.chems[+t.dataset.delchem].id; removedChems.push(id); R.chems.splice(+t.dataset.delchem,1); pwRows.forEach(r=>{ normRow(r); r.chems = r.chems.filter(x=>x!==id); }); if(rfChems) rfChems = rfChems.filter(x=>x!==id); markRatesDirty(); renderChems(); renderPw(); render(); }
 });
 $('pc').addEventListener('blur', ()=>{ const v=$('pc').value; if(normPc(v).length>=5){ $('pc').value = fmtPc(v); resolvePc(); render(); } });
+$('addSw').onclick = ()=>{ swRows.push(newSw(swRows.length+1)); renderSw(); render(); };
 $('addRf').onclick = ()=>{ rfRows.push(newRf(rfRows.length+1)); renderRf(); render(); };
 $('addPw').onclick = ()=>{ pwRows.push({name:'Area '+(pwRows.length+1),surf:'block',sqm:0,soil:'normal',sand:true,chems:[]}); renderPw(); render(); };
 $('addChem').onclick = ()=>{ R.chems.push({id:'c'+Date.now(),name:'New chemical',cost:0,cover:10,markup:0}); markRatesDirty(); renderChems(); render(); };
@@ -1064,10 +1127,11 @@ $('qBackList').onclick = ()=> show('quotes');
 $('newJob').onclick = ()=>{
   ['cust','addr','pc','phone','email','jobNotes','gtRepD','cxOtherD','milesOv'].forEach(id=>$(id).value='');
   ['adj','gtM','gtGuard','gtFas','gtRep','wnCount','wnCons','wnOwn','cxOther','coPerm','otherCost'].forEach(id=>$(id).value=0); DISC.forEach(([k])=>{ $('ds'+k+'V').value=0; $('ds'+k+'T').value='pct'; $('ds'+k+'R').value=''; }); $('wnPrice').value='builder'; $('wnFreq').value='4'; $('wnFcT').value='pct'; $('wnFcV').value=R.firstClean; ramsTouched = false;
-  $('workers').value=1; ['wSetup','wCx','wPw','wGt','wWn','wRf','wTower'].forEach(id=>$(id).value=''); $('rfPos').value=1; $('coFreq').value=1;
+  $('workers').value=1; ['wSetup','wCx','wPw','wGt','wWn','wRf','wSw','wTower'].forEach(id=>$(id).value=''); $('swMode').value='standard'; $('swType').value='S2'; $('rfPos').value=1; $('coFreq').value=1;
   document.querySelectorAll('#cxList input, #gtCons, #gtHeavy, #wnFirst, #wnFcOn, #coOoh, #coInd, #coBar').forEach(c=>c.checked=false);
   pwRows=[{name:'Driveway',surf:'block',sqm:0,soil:'normal',sand:true,chems:[]}];
   rfRows=[newRf(1)]; renderRf();
+  swRows=[]; renderSw();
   rfChems = null; customNotes = null; loc = null; makeRef(); renderPw(); renderRfChem(); render();
   if(typeof setQuoteAccount==='function') setQuoteAccount(null);
   setQuoteSite(null);
@@ -1499,7 +1563,7 @@ function applyPB(pb){
   ratesDirty = false; removedChems = []; $('saveRates').disabled = true; lastPBLoad = Date.now();
   pbOffline = !!pb.offline; markBaseline();
   if(ROLE==='admin' && pbOffline) rateStatus('Showing the offline copy of the price list. Changes you make here save once you are back online, but only the fields you change.', '');
-  renderRates(); refreshChemSelects(); renderPw(); render();
+  renderRates(); refreshChemSelects(); renderPw(); renderSw(); render();
 }
 async function saveRatesNow(){
   clearTimeout(saveTimer);
@@ -1593,6 +1657,8 @@ function worksheet(o){
   if(on('wn')) inputs.windows = {count:+v('wnCount')||0, type:v('wnType'), storeys:v('wnSt'), sills:v('wnSills'), first_clean:v('wnFirst'), how_often_weeks:+v('wnFreq')||null};
   if(on('gt')) inputs.gutters = {metres:+v('gtM')||0, storeys:v('gtSt'), guards:+v('gtGuard')||0, fascia_m:+v('gtFas')||0, conservatory:v('gtCons'), heavy:v('gtHeavy'), repairs:v('gtRepD')||''};
   if(on('rf')) inputs.roof = {storeys:v('rfSt'), moss:v('rfMoss'), tower:v('rfTw'), positions:+v('rfPos')||0, sections:rfRows.map(r=>({name:r.name, sqm:+r.sqm||0, pitch:RF_PITCH[r.pitch]||r.pitch, cover:RF_COVER[r.cover]||r.cover, method:RF_METHOD[r.method]||r.method}))};
+  if(on('sw')) inputs.render = {pricing:v('swMode')==='measured' ? 'Measured job' : 'Standard property', property:v('swMode')==='measured' ? null : (SW_TYPES.find(x=>x[0]===v('swType'))||[])[1],
+    areas:swRows.filter(r=>swM2(r)>0).map(r=>({name:r.name, width_m:+r.w||0, height_m:+r.h||0, qty:+r.qty||0, less_m2:+r.less||0, sqm:swM2(r)}))};
   if(on('pw')) inputs.pressure = pwRows.filter(r=>+r.sqm>0).map(r=>({name:r.name, surface:(SURF[r.surf]||[r.surf])[0], sqm:+r.sqm||0, soiling:r.soil, sand:!!r.sand, grout:!!r.grout, chemicals:(r.chems||[]).map(id=>(R.chems.find(c=>c.id===id)||{}).name||id)}));
   return {v:1, made:new Date().toISOString(), crew:o.crew, onsite_h:Math.round(o.hours*100)/100, travel_h:Math.round(o.travelH*2*100)/100,
     tasks:o.tasks.map(t=>({label:t.label, hours:Math.round(t.dur*100)/100, workers:t.w})),

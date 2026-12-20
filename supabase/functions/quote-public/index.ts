@@ -14,7 +14,7 @@ const VALID_DAYS = 30;
 const label = (n: number | null, dev: boolean) => n ? `${dev ? "DEV-" : ""}PQ-${n}` : "your quote";
 const gbp = (n: number) => "£" + (Math.round((+n || 0) * 100) / 100).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const r2 = (n: number) => Math.round((+n || 0) * 100) / 100;
-const SECTION_RX = /^(Pressure washing|Gutters|Roof cleaning|Windows)/;
+const SECTION_RX = /^(Pressure washing|Gutters|Roof cleaning|Windows|Render soft wash)/;
 type Sec = { name: string; sub: number; pre: number };
 type Opt = { sections: Sec[]; fixed: Sec[]; adj: number; min: number; vatRate: number; sub: number; vat: number; total: number };
 // the same sums as the Portal's optionsOf / pickPrice (purgo.js)

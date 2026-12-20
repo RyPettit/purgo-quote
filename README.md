@@ -45,6 +45,7 @@ change prices.
 | `supabase/email.sql` | Online quote links, notifications, mailbox connection and the 2-minute mail check. Safe to re-run. |
 | `supabase/functions/mail` | Gmail: connect, send, and file customer emails on their accounts |
 | `supabase/functions/quote-public` | Serves the customer's online quote and records accept / decline / questions |
+| `supabase/render-softwash.sql` | Render soft wash prices (standard properties and £/m² for measured jobs); keeps the chemical cost hidden from staff. Safe to re-run. |
 | `config.js` | Live and dev Supabase details; the web address decides which is used |
 | `supabase/schema.sql` | Tables, access rules and starting prices. Safe to re-run. |
 | `supabase/make-admin.sql` | Makes your account the admin |

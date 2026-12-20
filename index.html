@@ -150,6 +150,23 @@
         </div>
       </section>
 
+      <!-- RENDER SOFT WASH -->
+      <section class="card" id="sec-sw">
+        <div class="svc-head"><h2>Render soft wash <span class="tag">£/m²</span></h2><label class="switch"><input type="checkbox" class="svc" id="on-sw"></label></div>
+        <div class="svc-body">
+          <div class="fields" style="margin-bottom:12px">
+            <label class="f">Pricing<select id="swMode"><option value="standard">Standard property</option><option value="measured">Measured job</option></select></label>
+            <label class="f" id="swStdBox">Property<select id="swType"><option value="S2">Semi-detached, 2 storey</option></select></label>
+            <label class="f">Workers<input id="wSw" type="number" min="1" max="6" placeholder="whole crew"></label>
+          </div>
+          <h3 class="sub" id="swRowsHead" style="margin:4px 0 6px;font-size:13px">Extra areas</h3>
+          <div class="rows" id="swRows"></div>
+          <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn sm" type="button" id="addSw">+ Add extra area</button></div>
+          <div class="fields disc"><label class="f">Render soft wash discount<span class="inrow"><select id="dsSwT" aria-label="Discount type"><option value="pct">%</option><option value="gbp">£</option></select><input id="dsSwV" type="number" min="0" step="0.5" value="0" inputmode="decimal"></span></label><label class="f">Reason (shown on quote)<input id="dsSwR" placeholder="e.g. Loyalty discount"></label></div>
+          <p class="hint">Standard properties are a set price for the whole house. Large or unusual houses, and small jobs like gate posts, use Measured job at £<span data-r="swRate"></span>/m² (width × height × how many, less windows and doors). Chemicals and set-up are included.</p>
+        </div>
+      </section>
+
       <!-- GUTTERS -->
       <section class="card" id="sec-gt">
         <div class="svc-head"><h2>Gutters <span class="tag">£/m</span></h2><label class="switch"><input type="checkbox" class="svc" id="on-gt"></label></div>
@@ -483,12 +500,12 @@
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="config.js"></script>
 <script src="vendor/supabase-2.117.3.js"></script>
-<script src="purgo.js?v=0795161d93"></script>
+<script src="purgo.js?v=8a984f4282"></script>
 <script src="measure.js?v=aebc3038fa"></script>
 <script src="portfolio.js?v=a8cb81b5a9"></script>
 <script src="mail.js?v=71f000e80a"></script>
 <script src="accounts.js?v=2a65a2e6c4"></script>
-<script src="jobs.js?v=bb4aa8d313"></script>
+<script src="jobs.js?v=60ad8b412e"></script>
 <script src="invoices.js?v=49043cef7d"></script>
 <script src="reminders.js?v=b27dbacd9a"></script>
 <script src="home.js?v=abe276cebe"></script>

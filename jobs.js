@@ -956,7 +956,7 @@ const JOBS = (()=>{
     return fs > 0 ? {...p, price:Math.max(0, Math.round((p.price - fs)*100)/100), first_surcharge:fs} : p;
   }
   // the quote's job sheet for this job: just the sections it covers (and the travel / set-up lines on the first job)
-  const SEC_KEY = {Windows:'windows', Gutters:'gutters', 'Roof cleaning':'roof', 'Pressure washing':'pressure'};
+  const SEC_KEY = {Windows:'windows', Gutters:'gutters', 'Roof cleaning':'roof', 'Pressure washing':'pressure', 'Render soft wash':'render'};
   const secOf = n => Object.keys(SEC_KEY).find(k=> String(n||'').startsWith(k)) || '';
   function jobSheet(qt, names, withFixed){
     const ws = qt.worksheet, keep = n => !names || names.includes(n) || (withFixed!==false && !secOf(n));
