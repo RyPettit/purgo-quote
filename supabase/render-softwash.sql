@@ -1,11 +1,11 @@
--- Purgō: render soft wash. Measured jobs at £6.50/m² for the first 60 m², then £5/m² (width × height × how many, less openings);
+-- Purgō: render soft wash. Measured jobs at £6.50/m² for the first 50 m², then £3.40/m² (width × height × how many, less openings);
 -- standard properties at a set
 -- price each, with the usual render area used to plan time and chemicals. The chemical cost per m² (swChem) is a cost, so staff
 -- never see it. Change any figure in Admin → Prices and costs → Render soft wash. Safe to re-run: figures already saved are kept.
 
 update public.settings set value = jsonb_build_object(
-  'swRate', 6.5, 'swBand', 60, 'swRate2', 5, 'swSpeed', 25, 'swSetupTime', 0.75, 'swChem', 0.20,
-  'swP_T2', 295, 'swP_T3', 440, 'swP_S2', 565, 'swP_S3', 815, 'swP_D2', 790, 'swP_D3', 1140, 'swP_B', 465,
+  'swRate', 6.5, 'swBand', 50, 'swRate2', 3.4, 'swSpeed', 25, 'swSetupTime', 0.75, 'swChem', 0.20,
+  'swP_T2', 290, 'swP_T3', 395, 'swP_S2', 480, 'swP_S3', 650, 'swP_D2', 630, 'swP_D3', 870, 'swP_B', 410,
   'swA_T2', 45, 'swA_T3', 70, 'swA_S2', 95, 'swA_S3', 145, 'swA_D2', 140, 'swA_D3', 210, 'swA_B', 75) || value, updated_at = now()
 where key = 'rates';
 

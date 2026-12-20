@@ -7,8 +7,8 @@ const DEF = {
   groutBag:45, groutCover:20, groutRate:20, groutMarkup:20,
   // render soft wash: measured jobs at swRate £/m² for the first swBand m², then swRate2 £/m² for the rest; standard properties at a
   // set price (swP_*), with the usual render area (swA_*) used to plan time and chemicals
-  swRate:6.5, swBand:60, swRate2:5, swSpeed:25, swSetupTime:0.75, swChem:0.20,
-  swP_T2:295, swP_T3:440, swP_S2:565, swP_S3:815, swP_D2:790, swP_D3:1140, swP_B:465,
+  swRate:6.5, swBand:50, swRate2:3.4, swSpeed:25, swSetupTime:0.75, swChem:0.20,
+  swP_T2:290, swP_T3:395, swP_S2:480, swP_S3:650, swP_D2:630, swP_D3:870, swP_B:410,
   swA_T2:45, swA_T3:70, swA_S2:95, swA_S3:145, swA_D2:140, swA_D3:210, swA_B:75,
   chemLabour:0.50, chemApp:200,
   gutRate:3.00, gutRate3:4.00, gutMin:60, guard:8, fascia:4, gutSpeed:40, gutSpeed3:28, fasSpeed:25, gutSetup:0.25,
