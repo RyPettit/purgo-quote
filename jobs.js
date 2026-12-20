@@ -67,7 +67,9 @@ const JOBS = (()=>{
   let sub = 'week', week = monday(today()), calF = '', q = '', showEnded = false, horizon = 14;
   let visits = [], openRound = null, roundForm = false, sel = new Set(), moving = null, addDay = null, addLast = null;
   let spread = null;   // the 'spread over days' planner on To book: settings, and the plan once made
-  let blocks = [], blockForm = null, blockClash = null;   // time blocked off in people's diaries (holidays, days off, regular commitments)
+  let blocks = [], blockForm = null, blockClash = null;
+  let dMode = (LS.get('purgoDiaryMode', 'list')==='grid') ? 'grid' : 'list', gapPick = null;   // diary: list or week grid; a gap picked to book into
+  let dHours = Object.assign({from:'08:30', to:'16:30', weekend:false}, LS.get('purgoDiaryHours', {}) || {});   // time blocked off in people's diaries (holidays, days off, regular commitments)
 
   async function loadBase(){
     const [c, r, j, b, rd] = await Promise.all([
@@ -205,8 +207,9 @@ const JOBS = (()=>{
     return `<section class="card">
       <div class="jb-weekbar"><button class="btn sm" type="button" id="wkPrev">‹</button><b>${fmtDate(week)} – ${fmtDate(addDays(week,6))}</b><button class="btn sm" type="button" id="wkNext">›</button><button class="btn sm" type="button" id="wkToday">This week</button>
         <span class="jb-chips"><button type="button" class="chip ${!calF?'on':''}" data-calf="">Everyone</button>${cals.map(c=>`<button type="button" class="chip ${calF===c.id?'on':''}" data-calf="${c.id}">${calDot(c.id)}${esc(c.name)}</button>`).join('')}</span></div>
-      <p class="hint">${vs.length} booking${vs.length===1?'':'s'} · ${gbp(tot)}</p>
-      ${days.map(d=>{ const dv = vs.filter(v=>v.date===d); const isT = d===today();
+      <div class="jb-weekbar"><span class="hint" style="margin:0">${vs.length} booking${vs.length===1?'':'s'} · ${gbp(tot)}</span>
+        <span class="seg dg-mode"><button type="button" data-dmode="list" class="${dMode==='list'?'on':''}">List</button><button type="button" data-dmode="grid" class="${dMode==='grid'?'on':''}">Week grid</button></span></div>
+      ${dMode==='grid' ? gridHTML(days, vs) : days.map(d=>{ const dv = vs.filter(v=>v.date===d); const isT = d===today();
         return `<div class="jb-day ${isT?'today':''}"><div class="jb-dh"><b>${fmtDay(d)}${isT?' · Today':''}</b><small>${dv.length ? `${dv.length} · ${gbp(dv.filter(v=>v.status!=='skipped').reduce((s,v)=>s+(+(v.price ?? (v.jobs||{}).price)||0),0))}` : ''}</small>
           <span class="jb-dha">${dv.filter(v=>v.start_time && v.status==='booked').length>1 ? `<button class="btn sm" type="button" data-retime="${d}" title="Space the day out with drive times">Re-time</button>` : ''}${dv.some(v=>v.status==='booked') && d<=today() ? `<button class="btn sm" type="button" data-daydone="${d}">All done</button>` : ''}${d>=today() ? `<button class="btn sm" type="button" data-addday="${d}">+ Add</button>` : ''}</span></div>
           ${addDay===d ? addForm(d, dv) : ''}
@@ -214,32 +217,128 @@ const JOBS = (()=>{
           ${dv.length ? dayRows(dv) : '<p class="hint jb-none">Nothing booked</p>'}</div>`; }).join('')}
     </section>`;
   }
+
+  /* ---------- Diary: week grid, with the free gaps in each person's day ----------
+     Each day has a column per person (or just the person picked). Booked visits are blocks at their time,
+     time off is greyed out, and the free time between them inside the working hours is shown as a gap
+     with its length. Tap a gap to book a job into it. Visits with no time ("Any time") sit at the top
+     of the day and aren't placed. Drive time between jobs isn't taken off the gaps. */
+  const fmtLen = m => { m = Math.round(m); const h = Math.floor(m/60), r = m%60; return h ? `${h}h${r ? ' ' + r + 'm' : ''}` : `${r}m`; };
+  const tOf = m => `${pad(Math.floor(m/60))}:${pad(m%60)}`;
+  const calOfV = v => v.calendar_id || (defCal()||{}).id || '';
+  const MIN_GAP = 15;
+  function dayLanes(){ return calF ? [calF] : (cals.length ? cals.map(c=>c.id) : ['']); }
+  function gapsOf(d, cal, vs){
+    const from = toMin(dHours.from), to = toMin(dHours.to);
+    if(BANK_HOLS[d]) return {gaps:[], busy:[], travel:[], free:0, hol:BANK_HOLS[d]};
+    const mine = vs.filter(v=>v.date===d && calOfV(v)===cal && v.start_time && !['skipped','cancelled'].includes(v.status)).sort((a,b)=>minsOf(a.start_time)-minsOf(b.start_time));
+    const busy = mine.map(v=>[minsOf(v.start_time), minsOf(v.start_time) + (v.duration_min||30)]);
+    // travel between one job and the next (estimated from the postcodes), straight after the first one finishes
+    const travel = [];
+    for(let i=1;i<mine.length;i++){
+      const p = mine[i-1], v = mine[i], end = minsOf(p.start_time) + (p.duration_min||30), next = minsOf(v.start_time), dr = drive(p.jobs, v.jobs);
+      if(next < end || !(dr.min > 0)) continue;              // overlapping bookings, or no estimate
+      travel.push({s:end, need:dr.min, room:next - end, txt:driveTxt(dr)});
+      busy.push([end, Math.min(end + dr.min, next)]);
+    }
+    blocksOn(d, cal).forEach(x=> busy.push([x.from, x.to]));
+    busy.sort((a,b)=>a[0]-b[0]);
+    const gaps = []; let at = from;
+    for(const [s,e] of busy){ if(s > at && Math.min(s, to) - at >= MIN_GAP) gaps.push([at, Math.min(s, to)]); at = Math.max(at, e); if(at >= to) break; }
+    if(to - at >= MIN_GAP) gaps.push([at, to]);
+    return {gaps, busy, travel, free:gaps.reduce((s,g)=>s+g[1]-g[0],0), hol:''};
+  }
+  function gridHTML(days, vs){
+    const show = days.filter(d=>{ const wd = pd(d).getDay(); return dHours.weekend || (wd>0 && wd<6) || vs.some(v=>v.date===d); });
+    const lanes = dayLanes();
+    let from = toMin(dHours.from), to = toMin(dHours.to);
+    // stretch the view to fit anything booked outside the working hours
+    vs.forEach(v=>{ if(v.start_time && show.includes(v.date)){ const s = minsOf(v.start_time); from = Math.min(from, Math.floor(s/60)*60); to = Math.max(to, Math.ceil((s+(v.duration_min||30))/60)*60); } });
+    const PX = 1.1, H = (to-from)*PX, y = m => (m-from)*PX;
+    const hours = []; for(let h=Math.ceil(from/60)*60; h<=to; h+=60) hours.push(h);
+    // free time per person for the week
+    const tot = {}; lanes.forEach(c=> tot[c] = {free:0, gaps:0, big:0});
+    // the summary counts the days still to come (today on); a week that's over counts all its days
+    const ahead = show.some(d=>d>=today()), counts = d => !ahead || d>=today();
+    const cols = show.map(d=>{
+      const isT = d===today();
+      const laneHtml = lanes.map(cal=>{
+        const g = gapsOf(d, cal, vs), mine = vs.filter(v=>v.date===d && calOfV(v)===cal);
+        if(counts(d)){ tot[cal].free += g.free; tot[cal].gaps += g.gaps.length; g.gaps.forEach(x=>{ tot[cal].big = Math.max(tot[cal].big, x[1]-x[0]); }); }
+        const anyTime = mine.filter(v=>!v.start_time && v.status!=='skipped');
+        const past = d < today();
+        return `<div class="dg-lane" style="height:${H}px">
+          ${hours.map(h=>`<i class="dg-hr" style="top:${y(h)}px"></i>`).join('')}
+          ${g.hol ? `<div class="dg-off" style="top:0;height:${H}px">${esc(g.hol)}</div>` : ''}
+          ${blocksOn(d, cal).map(x=>{ const s = Math.max(x.from, from), e = Math.min(x.to, to); return e>s ? `<div class="dg-off" style="top:${y(s)}px;height:${(e-s)*PX}px">⛔ ${esc(x.title)}</div>` : ''; }).join('')}
+          ${g.gaps.map(([s,e])=>`<button type="button" class="dg-gap ${e-s>=120?'big':''} ${past?'past':''}" style="top:${y(s)}px;height:${(e-s)*PX}px" ${past?'disabled':''} data-gap="${d}|${cal}|${tOf(s)}" title="Free ${tOf(s)}–${tOf(e)}${past?'':': tap to book a job in'}">
+            <b>${fmtLen(e-s)} free</b>${(e-s)*PX >= 34 ? `<small>${tOf(s)}–${tOf(e)}</small>` : ''}</button>`).join('')}
+          ${g.travel.map(t=>{ const short = t.room < t.need; const h = Math.max(Math.min(t.need, Math.max(t.room, 0))*PX, 14);
+            return `<div class="dg-tr ${short?'short':''}" style="top:${y(t.s)}px;height:${h}px" title="Travel: ${esc(t.txt)}${short ? ` · only ${t.room} min before the next job` : ''}">🚐 Travel ${fmtLen(t.need)}${short ? ` · only ${t.room}m` : ''}</div>`; }).join('')}
+          ${mine.filter(v=>v.start_time).map(v=>{ const s = minsOf(v.start_time), len = v.duration_min||30, c = calById(calOfV(v)), j = v.jobs||{}, a = v.accounts||{};
+            return `<div class="dg-v ${v.status}" style="top:${y(s)}px;height:${Math.max(len*PX, 18)}px;border-left-color:${esc((c&&c.colour)||'#326986')}" title="${esc(hm(v.start_time))} ${esc(a.name||'')} · ${esc(SVC_SHORT[j.service]||'')} · ${fmtLen(len)}">
+              <b>${hm(v.start_time)} ${esc(a.name||'')}</b>${len*PX >= 30 ? `<small>${esc(SVC_SHORT[j.service]||'')}${j.postcode?' · '+esc(j.postcode):''} · ${fmtLen(len)}</small>` : ''}</div>`; }).join('')}
+          ${anyTime.length ? `<div class="dg-any">${anyTime.length} any-time job${anyTime.length>1?'s':''} · ${fmtLen(anyTime.reduce((s,v)=>s+(v.duration_min||30),0))}</div>` : ''}
+        </div>`;
+      }).join('');
+      return `<div class="dg-day ${isT?'today':''}"><div class="dg-dh"><b>${fmtDay(d)}${isT?' · Today':''}</b>${lanes.length>1 ? `<div class="dg-lh">${lanes.map(c=>`<span>${calDot(c)}${esc(calName(c)||'')}</span>`).join('')}</div>` : ''}</div>
+        <div class="dg-lanes">${laneHtml}</div></div>`;
+    }).join('');
+    const pick = gapPick && addDay===gapPick.d;
+    return `<div class="dg-set">
+        <label class="f">Working day from<input type="time" id="dgFrom" value="${esc(dHours.from)}"></label>
+        <label class="f">to<input type="time" id="dgTo" value="${esc(dHours.to)}"></label>
+        <label class="ck"><input type="checkbox" id="dgWknd" ${dHours.weekend?'checked':''}> Show weekends</label></div>
+      <div class="dg-sum">${lanes.map(c=>`<div class="dg-sp">${calDot(c)}<b>${esc(calName(c)||'Diary')}</b><span>${fmtLen(tot[c].free)} free ${!ahead ? 'that week' : show.some(d=>d<today()) ? 'for the rest of this week' : 'this week'}</span><small>${tot[c].gaps} gap${tot[c].gaps===1?'':'s'}${tot[c].big ? ` · longest ${fmtLen(tot[c].big)}` : ''}</small></div>`).join('')}</div>
+      ${pick ? `<div class="dg-pick"><b>Book into ${esc(calName(gapPick.cal)||'the diary')}'s gap on ${esc(fmtDay(gapPick.d))} at ${esc(gapPick.t)}</b>${addForm(gapPick.d, vs.filter(v=>v.date===gapPick.d))}</div>` : ''}
+      <div class="dg-wrap"><div class="dg">
+        <div class="dg-axis"><div class="dg-dh"></div>${lanes.length>1 ? '' : ''}<div class="dg-axis-b" style="height:${H}px">${hours.map(h=>`<span style="top:${y(h)}px">${tOf(h)}</span>`).join('')}</div></div>
+        ${cols}
+      </div></div>
+      <p class="hint">Free time is inside the working hours above, between bookings and time off. Travel between jobs is estimated from the postcodes and taken off the free time. Gaps under ${MIN_GAP} minutes aren't shown. Tap a gap to book a job into it.</p>`;
+  }
+  function wireGrid(){
+    root().querySelectorAll('[data-dmode]').forEach(b=> b.onclick = ()=>{ dMode = b.dataset.dmode; LS.set('purgoDiaryMode', dMode); gapPick = null; addDay = null; render(); });
+    const save = ()=>{ LS.set('purgoDiaryHours', dHours); render(); };
+    if($('dgFrom')){
+      $('dgFrom').onchange = e=>{ if(e.target.value && e.target.value < dHours.to){ dHours.from = e.target.value; save(); } else e.target.value = dHours.from; };
+      $('dgTo').onchange = e=>{ if(e.target.value && e.target.value > dHours.from){ dHours.to = e.target.value; save(); } else e.target.value = dHours.to; };
+      $('dgWknd').onchange = e=>{ dHours.weekend = e.target.checked; save(); };
+    }
+    root().querySelectorAll('[data-gap]').forEach(b=> b.onclick = ()=>{
+      const [d, cal, t] = b.dataset.gap.split('|');
+      gapPick = {d, cal, t}; addDay = d; moving = null; render();
+      setTimeout(()=>{ const e = root().querySelector('.dg-pick'); if(e) e.scrollIntoView({behavior:'smooth', block:'center'}); }, 30);
+    });
+  }
   // fill a day: pick any unbooked job (ad hoc first, then anything due soonest)
   function addForm(d, dv){
     const free = jobs.filter(j=>j.status==='active' && !booked.has(j.id))
       .sort((a,b)=> (!!a.round_id - !!b.round_id) || (a.next_due||'0000').localeCompare(b.next_due||'0000'));
     const last = dv.filter(v=>v.start_time && v.status!=='cancelled').sort((a,b)=>a.start_time.localeCompare(b.start_time)).pop();
-    const t = last ? up5(addMin(hm(last.start_time), (last.duration_min||30) + GAP)) : '08:30';
-    addLast = last || null;
+    const gp = gapPick && gapPick.d===d ? gapPick : null;
+    const t = gp ? gp.t : last ? up5(addMin(hm(last.start_time), (last.duration_min||30) + GAP)) : '08:30';
+    addLast = gp ? null : (last || null);
     return `<div class="fields jb-move">
       <label class="f wide">Job to add<select id="adJob"><option value="">${free.length ? 'Choose a job…' : 'Nothing waiting to be booked'}</option>${free.map(j=>`<option value="${j.id}">${esc((j.accounts||{}).name||'')} – ${esc(SVC_SHORT[j.service])} · ${esc(j.postcode||j.line||'')} · ${gbp(+j.price||0)}${j.round_id?' (round)':''} · ${esc(dueText(j))}</option>`).join('')}</select></label>
-      <label class="f">Time<input type="time" id="adTime" value="${t}"><small class="hint" id="adDrive">${last ? 'Straight after the last job, plus the drive' : ''}</small></label>
-      <label class="f">Calendar<select id="adCal">${calOpts((defCal()||{}).id, 'The job\'s own calendar')}</select></label>
+      <label class="f">Time<input type="time" id="adTime" value="${t}"><small class="hint" id="adDrive">${gp ? 'The start of the gap' : last ? 'Straight after the last job, plus the drive' : ''}</small></label>
+      <label class="f">Calendar<select id="adCal">${calOpts(gp && gp.cal ? gp.cal : (defCal()||{}).id, 'The job\'s own calendar')}</select></label>
       <div class="vb-actions wide"><button class="btn sm" type="button" id="adCancel">Close</button><button class="btn sm pri" type="button" id="adGo">Add to ${esc(fmtDay(d))}</button></div></div>`;
   }
   function wireWeek(){
+    wireGrid();
     root().querySelectorAll('[data-retime]').forEach(b=> b.onclick = async ()=>{ b.disabled = true;
       try{ const n = await retimeDay(b.dataset.retime); flash(n ? `${n} booking${n===1?'':'s'} re-timed with drive times` : 'Times already allow for driving'); }catch(e){ flash(e.message); }
       await loadWeek(); render(); });
     root().querySelectorAll('[data-addday]').forEach(b=> b.onclick = ()=>{ addDay = addDay===b.dataset.addday ? null : b.dataset.addday; moving = null; render(); });
     if($('adGo')){
-      $('adCancel').onclick = ()=>{ addDay = null; render(); };
+      $('adCancel').onclick = ()=>{ addDay = null; gapPick = null; render(); };
       $('adJob').onchange = ()=>{ const j = jobs.find(x=>x.id===$('adJob').value); if(!j || !addLast) return;
         const d = drive(addLast.jobs, j); $('adTime').value = up5(addMin(hm(addLast.start_time), (addLast.duration_min||30) + d.min)); $('adDrive').textContent = driveTxt(d) + ' from the last job'; };
       $('adGo').onclick = async ()=>{ const j = jobs.find(x=>x.id===$('adJob').value); if(!j){ flash('Choose a job'); return; }
         $('adGo').disabled = true;
         try{ await book([j], addDay, $('adCal').value, $('adTime').value); flash(`Added to ${fmtDay(addDay)}`); }catch(e){ flash('Could not book: ' + e.message); }
-        addDay = null; await loadWeek(); await loadBase(); render(); };
+        addDay = null; gapPick = null; await loadWeek(); await loadBase(); render(); };
     }
     const go = async w=>{ week = w; moving = null; addDay = null; try{ await loadWeek(); }catch(e){ flash(e.message); } render(); };
     $('wkPrev').onclick = ()=> go(addDays(week,-7)); $('wkNext').onclick = ()=> go(addDays(week,7)); $('wkToday').onclick = ()=> go(monday(today()));
