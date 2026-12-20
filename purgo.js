@@ -5,9 +5,10 @@ const DEF = {
   sf_block:55, sf_concrete:70, sf_tarmac:55, sf_stone:40, sf_imprint:60, sf_porcelain:65, sf_deck:35,
   sandBag:5.49, sandCover:10, sandRate:80, sandMarkup:20,
   groutBag:45, groutCover:20, groutRate:20, groutMarkup:20,
-  // render soft wash: measured jobs at swRate £/m²; standard properties at a set price (swP_*), with the usual render area (swA_*) used to plan time and chemicals
-  swRate:6.5, swSpeed:25, swSetupTime:0.75, swChem:0.20,
-  swP_T2:295, swP_T3:455, swP_S2:620, swP_S3:945, swP_D2:910, swP_D3:1365, swP_B:490,
+  // render soft wash: measured jobs at swRate £/m² for the first swBand m², then swRate2 £/m² for the rest; standard properties at a
+  // set price (swP_*), with the usual render area (swA_*) used to plan time and chemicals
+  swRate:6.5, swBand:60, swRate2:5, swSpeed:25, swSetupTime:0.75, swChem:0.20,
+  swP_T2:295, swP_T3:440, swP_S2:565, swP_S3:815, swP_D2:790, swP_D3:1140, swP_B:465,
   swA_T2:45, swA_T3:70, swA_S2:95, swA_S3:145, swA_D2:140, swA_D3:210, swA_B:75,
   chemLabour:0.50, chemApp:200,
   gutRate:3.00, gutRate3:4.00, gutMin:60, guard:8, fascia:4, gutSpeed:40, gutSpeed3:28, fasSpeed:25, gutSetup:0.25,
@@ -34,7 +35,7 @@ const RATE_GROUPS = [
   ['Pressure washing',[['pwRate','Wash & slurry £/m²'],['heavySoil','Heavy soiling uplift £/m²'],['pwMin','Pressure washing minimum £'],['pwSetupTime','Set-up & pack-down time (h, not billed)'],['sf_block','Block paving m²/hr'],['sf_concrete','Concrete m²/hr'],['sf_tarmac','Tarmac m²/hr'],['sf_stone','Natural stone m²/hr'],['sf_imprint','Imprinted concrete m²/hr'],['sf_porcelain','Porcelain m²/hr'],['sf_deck','Decking m²/hr']]],
   ['Sand',[['sandBag','Kiln sand 25kg bag £'],['sandCover','m² per bag (refill)'],['sandRate','Sand brushing m²/hr per worker'],['sandMarkup','Sand markup %']]],
   ['Patio grout',[['groutBag','Patio grout 14kg tub £'],['groutCover','m² per tub'],['groutRate','Grouting m²/hr per worker'],['groutMarkup','Grout markup %']]],
-  ['Render soft wash',[['swRate','Measured jobs £/m²'],
+  ['Render soft wash',[['swRate','Measured £/m², first band'],['swBand','First band (m²)'],['swRate2','Measured £/m² over the first band'],
     ...SW_TYPES.map(([k,l])=>['swP_'+k, l+' £']), ...SW_TYPES.map(([k,l])=>['swA_'+k, l+': render m² (time & chemicals)']),
     ['swSpeed','Soft wash m²/hr per worker'],['swSetupTime','Set-up & pack-down (h, not billed)'],['swChem','Chemical cost £/m² (not charged on top)']]],
   ['Gutters',[['gutRate','Survey & clear £/m (1–2 storey)'],['gutRate3','Survey & clear £/m (3 storey)'],['gutMin','Gutter minimum £'],['guard','Downpipe guard £ each'],['fascia','Fascia & soffit £/m'],['gutSetup','Set-up & pack-down (h, billed)'],['gutSpeed','Clear speed m/hr (1–2 storey)'],['gutSpeed3','Clear speed m/hr (3 storey)'],['fasSpeed','Fascia speed m/hr']]],
@@ -512,9 +513,13 @@ function calcNow(){
       line(g, `Render soft wash: ${tn.toLowerCase()}`, +R['swP_'+ty] || 0, `Standard ${tn.toLowerCase()} · about ${a} m² of render`);
       area += a;
     }
-    swRows.forEach(r=>{
-      const m2 = swM2(r); if(!m2) return;
-      line(g, `${r.name || 'Area'}: render soft wash (${m2} m²)`, m2*R.swRate, `${+r.w} × ${+r.h} m${+r.qty!==1?` × ${+r.qty}`:''}${+r.less?` less ${+r.less} m²`:''} = ${m2} m² × ${gbp(R.swRate)}`);
+    // measured areas: the first band of m² at the full rate, the rest at the lower rate; each area is priced at the blended rate
+    const mTot = swRows.reduce((t,r)=>t+swM2(r),0), band = Math.max(0, +R.swBand||0), r1 = +R.swRate||0, r2 = R.swRate2!=null ? +R.swRate2 : r1;
+    const mPrice = Math.min(mTot, band)*r1 + Math.max(0, mTot-band)*r2, blend = mTot>0 ? mPrice/mTot : r1, tiered = mTot>band && r2!==r1;
+    let left = round2(mPrice); const used = swRows.filter(r=>swM2(r)>0);
+    used.forEach((r,i)=>{
+      const m2 = swM2(r), amt = i===used.length-1 ? left : round2(m2*blend); left = round2(left-amt);
+      line(g, `${r.name || 'Area'}: render soft wash (${m2} m²)`, amt, `${+r.w} × ${+r.h} m${+r.qty!==1?` × ${+r.qty}`:''}${+r.less?` less ${+r.less} m²`:''} = ${m2} m² × ${gbp(blend)}${tiered ? ` (${mTot} m² measured: first ${band} m² at ${gbp(r1)}, the rest at ${gbp(r2)})` : ''}`);
       area += m2;
     });
     swRows.forEach((r,i)=>{ const el = $('sw_m_'+i); if(el) el.value = swM2(r); });

@@ -15,7 +15,7 @@ import type { Business } from "../_shared/messages.ts";
 import { sendSms, smsConfigured, smsProvider, ukMobile } from "../_shared/sms.ts";
 
 type Db = ReturnType<typeof serviceClient>;
-const SVC: Record<string, string> = { windows: "Window cleaning", gutters: "Gutter clean", roof: "Roof clean", pressure: "Pressure washing" };
+const SVC: Record<string, string> = { windows: "Window cleaning", gutters: "Gutter clean", roof: "Roof clean", pressure: "Pressure washing", render: "Render soft wash" };
 const hm = (t: string | null) => t ? t.slice(0, 5) : "";
 const timeText = (t: string | null) => t ? `around ${hm(t)}` : "during the day";
 

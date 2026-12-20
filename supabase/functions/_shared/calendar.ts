@@ -9,7 +9,7 @@ export const CAL_SCOPE = "https://www.googleapis.com/auth/calendar";
 export const hasCalendar = (scopes: string | null | undefined) => (scopes || "").split(/\s+/).includes(CAL_SCOPE);
 export const isDev = () => !/iixqkqkmdholetujuqin/.test(Deno.env.get("SUPABASE_URL") || "");
 const portalUrl = () => isDev() ? "https://dev.purgo-quote.pages.dev" : "https://portal.purgo-clean.com";
-const SVC: Record<string, string> = { windows: "Window cleaning", gutters: "Gutter clean", roof: "Roof clean", pressure: "Pressure washing", other: "Job" };
+const SVC: Record<string, string> = { windows: "Window cleaning", gutters: "Gutter clean", roof: "Roof clean", pressure: "Pressure washing", render: "Render soft wash", other: "Job" };
 
 async function gcal(token: string, path: string, init: RequestInit = {}) {
   const r = await fetch(API + path, { ...init, headers: { ...(init.headers || {}), Authorization: "Bearer " + token, "Content-Type": "application/json" } });

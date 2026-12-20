@@ -223,7 +223,7 @@ const PORTAL = (()=>{
   }
 
   /* ---------- work history: past visits, plus the latest one if it's finished ---------- */
-  const SVCN = {gutters:'Gutter clearance', windows:'Window cleaning', roof:'Roof cleaning', pressure:'Pressure washing'};
+  const SVCN = {gutters:'Gutter clearance', windows:'Window cleaning', roof:'Roof cleaning', pressure:'Pressure washing', render:'Render soft wash'};
   const jobPh = a => (a||[]).map(p=>Object.assign({}, p, {stage: p.kind==='before' ? 'before' : 'after'}));
   function historyOf(s){
     const h = (s.history||[]).slice();
@@ -254,7 +254,7 @@ const PORTAL = (()=>{
 
 
   /* =================== the account home =================== */
-  const SVC = {windows:'Window cleaning', gutters:'Gutter clearance', roof:'Roof cleaning', pressure:'Pressure washing', other:'Other work'};
+  const SVC = {windows:'Window cleaning', gutters:'Gutter clearance', roof:'Roof cleaning', pressure:'Pressure washing', render:'Render soft wash', other:'Other work'};
   const svcName = j => j.title ? `${SVC[j.service]||'Work'} – ${j.title}` : (SVC[j.service]||'Work');
   const freq = j => j.monthly ? 'Every month' : j.weeks ? `Every ${j.weeks} weeks` : 'One-off';
   const today = () => new Date().toISOString().slice(0,10);
