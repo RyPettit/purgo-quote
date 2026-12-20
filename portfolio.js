@@ -609,7 +609,7 @@ const PORTFOLIO = (()=>{
   }
   /* ---------- the property's quotes and jobs (supabase/portfolio-property-record.sql) ---------- */
   const QSTL = {draft:['Draft','todo'], sent:['Sent','warn'], accepted:['Accepted','done'], declined:['Declined','bad']};
-  const SVCL = {windows:'Window cleaning', gutters:'Gutter clearance', roof:'Roof cleaning', pressure:'Pressure washing', other:'Other work'};
+  const SVCL = {windows:'Window cleaning', gutters:'Gutter clearance', roof:'Roof cleaning', pressure:'Pressure washing', render:'Render soft wash', other:'Other work'};
   const ukDay = () => new Date().toLocaleDateString('en-CA', {timeZone:'Europe/London'});
   const qNoL = x => x.quote_no ? (typeof noLabel==='function' ? noLabel(x.quote_no) : 'PQ-'+x.quote_no) : (x.ref||'Quote');
   const howOften = j => j.monthly ? 'Monthly' : +j.frequency_weeks ? (+j.frequency_weeks===1 ? 'Every week' : `Every ${j.frequency_weeks} weeks`) : 'One-off';
@@ -678,7 +678,7 @@ const PORTFOLIO = (()=>{
     if(!cur._reqs){ const r = await sb.from('portfolio_requests').select('id,site_id,kind,services,details,timing,status,created_at').eq('portfolio_id', cur.id).eq('status', 'open'); cur._reqs = r.data || []; if(cur._reqs.some(x=>x.site_id===s.id) && siteId===s.id && tab==='site') render(); }
   }
   /* ---------- work history (supabase/portfolio-history.sql) ---------- */
-  const SVC_LABEL = {gutters:'Gutter clearance', windows:'Window cleaning', roof:'Roof cleaning', pressure:'Pressure washing'};
+  const SVC_LABEL = {gutters:'Gutter clearance', windows:'Window cleaning', roof:'Roof cleaning', pressure:'Pressure washing', render:'Render soft wash'};
   const svcLabel = () => SVC_LABEL[cur.service] || 'Gutter clearance';
   function historyCard(s){
     const mine = visits.filter(v=>v.site_id===s.id), filed = pwork.filed[s.id]||[];
@@ -689,7 +689,7 @@ const PORTFOLIO = (()=>{
         <div class="qacts"><label class="ck" title="Show this visit in the customer's work history"><input type="checkbox" data-vshare="${v.id}" ${v.shared?'checked':''}>Customer sees it</label>${ROLE==='admin'?`<button class="btn sm del" type="button" data-vdel="${v.id}">Delete</button>`:''}</div></div>`).join('')}</div>`
         : filed.length ? '' : '<p class="hint">Nothing yet. When a job\'s work is finished, open its <b>Report &amp; photos</b> and press <b>File to work history</b>.</p>'}
       <details class="pf-addv"><summary>Add past or other work</summary>
-        <div class="fields" style="margin-top:8px"><label class="f">Date<input type="date" id="pvDate"></label><label class="f">Service<input id="pvSvc" list="pvSvcs" value="${esc(svcLabel())}"><datalist id="pvSvcs">${['Gutter clearance','Gutter repairs','Window cleaning','Fascia & soffit cleaning','Roof cleaning','Pressure washing','Soft washing'].map(x=>`<option>${x}</option>`).join('')}</datalist></label>
+        <div class="fields" style="margin-top:8px"><label class="f">Date<input type="date" id="pvDate"></label><label class="f">Service<input id="pvSvc" list="pvSvcs" value="${esc(svcLabel())}"><datalist id="pvSvcs">${['Gutter clearance','Gutter repairs','Window cleaning','Fascia & soffit cleaning','Roof cleaning','Pressure washing','Render soft wash'].map(x=>`<option>${x}</option>`).join('')}</datalist></label>
           <label class="f wide">What was done (the customer sees this)<textarea id="pvWork" rows="2"></textarea></label></div>
         <label class="ck" style="margin-top:8px"><input type="checkbox" id="pvShare" checked>Customer sees it</label>
         <div class="vb-actions" style="margin-top:8px"><button class="btn sm pri" type="button" id="pvAdd">Add to history</button></div></details>
