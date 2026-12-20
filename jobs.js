@@ -230,15 +230,23 @@ const JOBS = (()=>{
   function dayLanes(){ return calF ? [calF] : (cals.length ? cals.map(c=>c.id) : ['']); }
   function gapsOf(d, cal, vs){
     const from = toMin(dHours.from), to = toMin(dHours.to);
-    if(BANK_HOLS[d]) return {gaps:[], busy:[], free:0, hol:BANK_HOLS[d]};
-    const busy = vs.filter(v=>v.date===d && calOfV(v)===cal && v.start_time && !['skipped','cancelled'].includes(v.status))
-      .map(v=>[minsOf(v.start_time), minsOf(v.start_time) + (v.duration_min||30)]);
+    if(BANK_HOLS[d]) return {gaps:[], busy:[], travel:[], free:0, hol:BANK_HOLS[d]};
+    const mine = vs.filter(v=>v.date===d && calOfV(v)===cal && v.start_time && !['skipped','cancelled'].includes(v.status)).sort((a,b)=>minsOf(a.start_time)-minsOf(b.start_time));
+    const busy = mine.map(v=>[minsOf(v.start_time), minsOf(v.start_time) + (v.duration_min||30)]);
+    // travel between one job and the next (estimated from the postcodes), straight after the first one finishes
+    const travel = [];
+    for(let i=1;i<mine.length;i++){
+      const p = mine[i-1], v = mine[i], end = minsOf(p.start_time) + (p.duration_min||30), next = minsOf(v.start_time), dr = drive(p.jobs, v.jobs);
+      if(next < end || !(dr.min > 0)) continue;              // overlapping bookings, or no estimate
+      travel.push({s:end, need:dr.min, room:next - end, txt:driveTxt(dr)});
+      busy.push([end, Math.min(end + dr.min, next)]);
+    }
     blocksOn(d, cal).forEach(x=> busy.push([x.from, x.to]));
     busy.sort((a,b)=>a[0]-b[0]);
     const gaps = []; let at = from;
     for(const [s,e] of busy){ if(s > at && Math.min(s, to) - at >= MIN_GAP) gaps.push([at, Math.min(s, to)]); at = Math.max(at, e); if(at >= to) break; }
     if(to - at >= MIN_GAP) gaps.push([at, to]);
-    return {gaps, busy, free:gaps.reduce((s,g)=>s+g[1]-g[0],0), hol:''};
+    return {gaps, busy, travel, free:gaps.reduce((s,g)=>s+g[1]-g[0],0), hol:''};
   }
   function gridHTML(days, vs){
     const show = days.filter(d=>{ const wd = pd(d).getDay(); return dHours.weekend || (wd>0 && wd<6) || vs.some(v=>v.date===d); });
@@ -265,6 +273,8 @@ const JOBS = (()=>{
           ${blocksOn(d, cal).map(x=>{ const s = Math.max(x.from, from), e = Math.min(x.to, to); return e>s ? `<div class="dg-off" style="top:${y(s)}px;height:${(e-s)*PX}px">⛔ ${esc(x.title)}</div>` : ''; }).join('')}
           ${g.gaps.map(([s,e])=>`<button type="button" class="dg-gap ${e-s>=120?'big':''} ${past?'past':''}" style="top:${y(s)}px;height:${(e-s)*PX}px" ${past?'disabled':''} data-gap="${d}|${cal}|${tOf(s)}" title="Free ${tOf(s)}–${tOf(e)}${past?'':': tap to book a job in'}">
             <b>${fmtLen(e-s)} free</b>${(e-s)*PX >= 34 ? `<small>${tOf(s)}–${tOf(e)}</small>` : ''}</button>`).join('')}
+          ${g.travel.map(t=>{ const short = t.room < t.need; const h = Math.max(Math.min(t.need, Math.max(t.room, 0))*PX, 14);
+            return `<div class="dg-tr ${short?'short':''}" style="top:${y(t.s)}px;height:${h}px" title="Travel: ${esc(t.txt)}${short ? ` · only ${t.room} min before the next job` : ''}">🚐 Travel ${fmtLen(t.need)}${short ? ` · only ${t.room}m` : ''}</div>`; }).join('')}
           ${mine.filter(v=>v.start_time).map(v=>{ const s = minsOf(v.start_time), len = v.duration_min||30, c = calById(calOfV(v)), j = v.jobs||{}, a = v.accounts||{};
             return `<div class="dg-v ${v.status}" style="top:${y(s)}px;height:${Math.max(len*PX, 18)}px;border-left-color:${esc((c&&c.colour)||'#326986')}" title="${esc(hm(v.start_time))} ${esc(a.name||'')} · ${esc(SVC_SHORT[j.service]||'')} · ${fmtLen(len)}">
               <b>${hm(v.start_time)} ${esc(a.name||'')}</b>${len*PX >= 30 ? `<small>${esc(SVC_SHORT[j.service]||'')}${j.postcode?' · '+esc(j.postcode):''} · ${fmtLen(len)}</small>` : ''}</div>`; }).join('')}
@@ -285,7 +295,7 @@ const JOBS = (()=>{
         <div class="dg-axis"><div class="dg-dh"></div>${lanes.length>1 ? '' : ''}<div class="dg-axis-b" style="height:${H}px">${hours.map(h=>`<span style="top:${y(h)}px">${tOf(h)}</span>`).join('')}</div></div>
         ${cols}
       </div></div>
-      <p class="hint">Free time is inside the working hours above, between bookings and time off. Gaps under ${MIN_GAP} minutes aren't shown, and drive time between jobs isn't taken off. Tap a gap to book a job into it.</p>`;
+      <p class="hint">Free time is inside the working hours above, between bookings and time off. Travel between jobs is estimated from the postcodes and taken off the free time. Gaps under ${MIN_GAP} minutes aren't shown. Tap a gap to book a job into it.</p>`;
   }
   function wireGrid(){
     root().querySelectorAll('[data-dmode]').forEach(b=> b.onclick = ()=>{ dMode = b.dataset.dmode; LS.set('purgoDiaryMode', dMode); gapPick = null; addDay = null; render(); });

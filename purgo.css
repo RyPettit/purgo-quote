@@ -896,3 +896,5 @@ body.jr-open{overflow:hidden}
 .dg-gap.past{cursor:default;opacity:.45}
 .dg-off{position:absolute;left:0;right:0;background:repeating-linear-gradient(135deg,#eee 0 6px,#e4e4e4 6px 12px);color:#777;font-size:.7rem;padding:2px 5px;box-sizing:border-box;overflow:hidden;z-index:1}
 .dg-any{position:absolute;top:2px;left:3px;right:3px;background:#fff6e0;border:1px solid #ecd59a;border-radius:6px;font-size:.68rem;padding:1px 5px;z-index:3}
+.dg-tr{position:absolute;left:8px;right:8px;background:#fff;border:1px dashed #9db3c4;border-radius:5px;color:#47657c;font-size:.68rem;line-height:1.1;padding:1px 5px;box-sizing:border-box;overflow:hidden;white-space:nowrap;z-index:2;display:flex;align-items:center}
+.dg-tr.short{border-color:#d9822b;color:#b0601a;background:#fff4e8}
