@@ -8,7 +8,7 @@
    ===================================================================== */
 const TODAY = (()=>{
   const BUCKET = 'visit-photos';
-  const SVC = {windows:'Window cleaning', gutters:'Gutter clean', roof:'Roof clean', pressure:'Pressure washing', render:'Render soft wash'};
+  const SVC = {windows:'Window cleaning', gutters:'Gutter clean', roof:'Roof clean', pressure:'Pressure washing', render:'Render soft wash', solar:'Solar panel clean'};
   const SKIPS = ['No access (gate locked, car on drive)', 'Customer cancelled', 'Weather', 'Ran out of time', 'Other'];
   const pad = n => String(n).padStart(2, '0');
   const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;

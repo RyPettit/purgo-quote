@@ -223,7 +223,7 @@ const PORTAL = (()=>{
   }
 
   /* ---------- work history: past visits, plus the latest one if it's finished ---------- */
-  const SVCN = {gutters:'Gutter clearance', windows:'Window cleaning', roof:'Roof cleaning', pressure:'Pressure washing', render:'Render soft wash'};
+  const SVCN = {gutters:'Gutter clearance', windows:'Window cleaning', roof:'Roof cleaning', pressure:'Pressure washing', render:'Render soft wash', solar:'Solar panel cleaning'};
   const jobPh = a => (a||[]).map(p=>Object.assign({}, p, {stage: p.kind==='before' ? 'before' : 'after'}));
   function historyOf(s){
     const h = (s.history||[]).slice();
@@ -254,7 +254,7 @@ const PORTAL = (()=>{
 
 
   /* =================== the account home =================== */
-  const SVC = {windows:'Window cleaning', gutters:'Gutter clearance', roof:'Roof cleaning', pressure:'Pressure washing', render:'Render soft wash', other:'Other work'};
+  const SVC = {windows:'Window cleaning', gutters:'Gutter clearance', roof:'Roof cleaning', pressure:'Pressure washing', render:'Render soft wash', solar:'Solar panel cleaning', other:'Other work'};
   const svcName = j => j.title ? `${SVC[j.service]||'Work'} – ${j.title}` : (SVC[j.service]||'Work');
   const freq = j => j.monthly ? 'Every month' : j.weeks ? `Every ${j.weeks} weeks` : 'One-off';
   const today = () => new Date().toISOString().slice(0,10);
@@ -490,7 +490,7 @@ const PORTAL = (()=>{
   /* ---------- the customer's property details (customer_update_site) ---------- */
   let editing = null, asking = null, askKind = 'quote';
   const BTIMING = ['As soon as possible','Within the next 2 weeks','Within the next month','I\'ll arrange a date with you'];
-  const SERVICES = ['Window cleaning','Gutter clearing','Gutter repairs','Fascia & soffit cleaning','Roof cleaning & moss removal','Driveway / path / patio cleaning','Render & cladding soft wash','Something else'];
+  const SERVICES = ['Window cleaning','Gutter clearing','Gutter repairs','Fascia & soffit cleaning','Roof cleaning & moss removal','Driveway / path / patio cleaning','Render & cladding soft wash','Solar panel cleaning','Something else'];
   const TIMING = ['As soon as possible','Within the next month','In the next 3 months','Just a price for now'];
   const RQ = {open:['Requested','booked'], quoted:['Quoted','done'], closed:['Closed','todo']};
   const FIELDS = [['name','Name'],['address','Address'],['postcode','Postcode'],['site_contact','Site contact'],['site_phone','Site contact phone'],['units','Flats / units'],['access','Access (gate codes, keys, parking)'],['notes','Anything else we should know']];

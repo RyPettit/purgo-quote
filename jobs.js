@@ -12,8 +12,8 @@
    Uses from purgo.js: $, esc, gbp, sb, ME, ROLE, show, flash, isNetErr, confirmInline, fmtPc
    ===================================================================== */
 const JOBS = (()=>{
-  const SVC = {windows:'Window cleaning', gutters:'Gutter clean', roof:'Roof clean', pressure:'Pressure washing', render:'Render soft wash', other:'Other'};
-  const SVC_SHORT = {windows:'Windows', gutters:'Gutters', roof:'Roof', pressure:'Pressure wash', render:'Render', other:'Other'};
+  const SVC = {windows:'Window cleaning', gutters:'Gutter clean', roof:'Roof clean', pressure:'Pressure washing', render:'Render soft wash', solar:'Solar panel clean', other:'Other'};
+  const SVC_SHORT = {windows:'Windows', gutters:'Gutters', roof:'Roof', pressure:'Pressure wash', render:'Render', solar:'Solar panels', other:'Other'};
   const VST = {booked:'Booked', done:'Done', skipped:'Skipped', cancelled:'Cancelled'};
   const FREQS = [1,2,3,4,5,6,8,10,12,13,16,26,52];
   const GAP = 10;   // minutes allowed between jobs when a postcode can't be found
@@ -1041,7 +1041,7 @@ const JOBS = (()=>{
     if(j.error) throw j.error; if(v.error) throw v.error;
     return {jobs:j.data, visits:v.data};
   }
-  function guessSvc(s){ s = String(s||'').toLowerCase(); return /window/.test(s) ? 'windows' : /gutter|fascia|soffit/.test(s) ? 'gutters' : /roof|moss/.test(s) ? 'roof' : /render|soft wash/.test(s) ? 'render' : /pressure|patio|drive|jet/.test(s) ? 'pressure' : 'other'; }
+  function guessSvc(s){ s = String(s||'').toLowerCase(); return /window/.test(s) ? 'windows' : /gutter|fascia|soffit/.test(s) ? 'gutters' : /roof|moss/.test(s) ? 'roof' : /render|soft wash/.test(s) ? 'render' : /solar|panel/.test(s) ? 'solar' : /pressure|patio|drive|jet/.test(s) ? 'pressure' : 'other'; }
   // names: the quote sections this job is for (all of them when not given); withFixed: include travel/access
   // a regular window quote's First Clean Surcharge comes off the per-visit price and is charged on the first clean only
   function surchargeOf(qt, names, wf){
@@ -1055,7 +1055,7 @@ const JOBS = (()=>{
     return fs > 0 ? {...p, price:Math.max(0, Math.round((p.price - fs)*100)/100), first_surcharge:fs} : p;
   }
   // the quote's job sheet for this job: just the sections it covers (and the travel / set-up lines on the first job)
-  const SEC_KEY = {Windows:'windows', Gutters:'gutters', 'Roof cleaning':'roof', 'Pressure washing':'pressure', 'Render soft wash':'render'};
+  const SEC_KEY = {Windows:'windows', Gutters:'gutters', 'Roof cleaning':'roof', 'Pressure washing':'pressure', 'Render soft wash':'render', 'Solar panels':'solar'};
   const secOf = n => Object.keys(SEC_KEY).find(k=> String(n||'').startsWith(k)) || '';
   function jobSheet(qt, names, withFixed){
     const ws = qt.worksheet, keep = n => !names || names.includes(n) || (withFixed!==false && !secOf(n));
@@ -1270,7 +1270,7 @@ const JOBS = (()=>{
      Today land here too), shown to the customer when ticked, then filed into the work history when the work is
      finished so the job starts a fresh report for its next visit. */
   const COND = [['light','Light – routine debris'],['moderate','Moderate – full in places'],['heavy','Heavy – blocked / overflowing'],['veg','Vegetation growing']];
-  const WORK_DEF = {gutters:'All gutters cleared of moss, leaves and debris. Outlets and downpipes checked and flushed. Waste bagged and removed from site.', windows:'Windows, frames and sills cleaned.', roof:'Roof cleaned.', pressure:'Hard surfaces pressure washed.', render:'Render soft washed with a low-pressure biocide wash and rinsed down.'};
+  const WORK_DEF = {gutters:'All gutters cleared of moss, leaves and debris. Outlets and downpipes checked and flushed. Waste bagged and removed from site.', windows:'Windows, frames and sills cleaned.', roof:'Roof cleaned.', pressure:'Hard surfaces pressure washed.', render:'Render soft washed with a low-pressure biocide wash and rinsed down.', solar:'Solar panels cleaned with pure water and a soft brush, and rinsed spot-free.'};
   const PB = 'visit-photos';
   let rp = null;   // the open report: {job, visits, photos, filed, urls, onClose}
   async function report(jobId, onClose){
@@ -1403,6 +1403,7 @@ const JOBS = (()=>{
     if(inp.windows) meas.push(`<b>Windows:</b> ${inp.windows.count} windows · ${({T:'terrace',S:'semi-detached',D:'detached'})[inp.windows.type]||''} · ${inp.windows.storeys==='4'?'4+':inp.windows.storeys} storey · sills ${yes(inp.windows.sills)}${inp.windows.first_clean?' · first clean':''}`);
     if(inp.gutters) meas.push(`<b>Gutters:</b> ${inp.gutters.metres} m · ${inp.gutters.storeys==='4'?'4+':inp.gutters.storeys} storey${inp.gutters.guards?` · ${inp.gutters.guards} downpipe guards`:''}${inp.gutters.fascia_m?` · fascia ${inp.gutters.fascia_m} m`:''}${inp.gutters.conservatory?' · over conservatory':''}${inp.gutters.heavy?' · heavy blockage':''}${inp.gutters.repairs?' · repairs: '+esc(inp.gutters.repairs):''}`);
     if(inp.roof) meas.push(`<b>Roof:</b> ${(inp.roof.sections||[]).map(r=>`${esc(r.name)} ${r.sqm} m² (${esc(r.cover)}, ${esc(r.pitch)} pitch, ${esc(r.method)})`).join('; ')} · ${inp.roof.storeys} storey · moss ${esc(inp.roof.moss||'')}${inp.roof.positions?` · tower ${inp.roof.positions} position${inp.roof.positions>1?'s':''}`:''}`);
+    if(inp.solar) meas.push(`<b>Solar panels:</b> ${inp.solar.panels} panel${inp.solar.panels===1?'':'s'}, ${esc(inp.solar.where||'')}${inp.solar.soiling==='heavy'?', heavy soiling':''}`);
     if(inp.render) meas.push(`<b>Render soft wash:</b> ${esc(inp.render.property || inp.render.pricing)}${(inp.render.areas||[]).length ? '; '+inp.render.areas.map(r=>`${esc(r.name)} ${r.width_m} × ${r.height_m} m${r.qty!==1?' × '+r.qty:''}${r.less_m2?' less '+r.less_m2+' m²':''} = ${r.sqm} m²`).join('; ') : ''}`);
     if(inp.pressure) meas.push(`<b>Pressure washing:</b> ${inp.pressure.map(r=>`${esc(r.name)} ${r.sqm} m² ${esc(r.surface)} (${esc(r.soiling)} soiling${r.sand?', re-sand':''}${r.grout?', re-grout':''}${r.chemicals.length?', '+esc(r.chemicals.join(', ')):''})`).join('; ')}`);
     return `<div class="jb-sheet">
