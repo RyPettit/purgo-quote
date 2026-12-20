@@ -10,6 +10,8 @@ const DEF = {
   swRate:6.5, swBand:50, swRate2:3.4, swSpeed:25, swSetupTime:0.75, swChem:0.20,
   swP_T2:290, swP_T3:395, swP_S2:480, swP_S3:650, swP_D2:630, swP_D3:870, swP_B:410,
   swA_T2:45, swA_T3:70, swA_S2:95, swA_S3:145, swA_D2:140, swA_D3:210, swA_B:75,
+  // solar panels: £ a panel (+ heavy soiling £ a panel, + three storey %), a minimum; time: set-up hours plus minutes a panel
+  solarRate:8, solarMin:70, solarHeavy:3, solar3Up:25, solarSetup:0.25, solarMins:4, solarMins1:2.5, solarWater:4,
   chemLabour:0.50, chemApp:200,
   gutRate:3.00, gutRate3:4.00, gutMin:60, guard:8, fascia:4, gutSpeed:40, gutSpeed3:28, fasSpeed:25, gutSetup:0.25,
   perWin:1.5, priceT:13, priceS:15, priceD:20, stdT:8, stdS:10, stdD:14, sillT:5, sillS:8, sillD:12,
@@ -38,6 +40,7 @@ const RATE_GROUPS = [
   ['Render soft wash',[['swRate','Measured £/m², first band'],['swBand','First band (m²)'],['swRate2','Measured £/m² over the first band'],
     ...SW_TYPES.map(([k,l])=>['swP_'+k, l+' £']), ...SW_TYPES.map(([k,l])=>['swA_'+k, l+': render m² (time & chemicals)']),
     ['swSpeed','Soft wash m²/hr per worker'],['swSetupTime','Set-up & pack-down (h, not billed)'],['swChem','Chemical cost £/m² (not charged on top)']]],
+  ['Solar panels',[['solarRate','Per panel £'],['solarMin','Solar panel minimum £'],['solarHeavy','Heavy soiling £ per panel extra'],['solar3Up','Three storey uplift %'],['solarSetup','Set-up & pack-down (h, not billed)'],['solarMins','Minutes per panel (2 storey)'],['solarMins1','Minutes per panel (ground / single storey)'],['solarWater','Pure water per panel (L)']]],
   ['Gutters',[['gutRate','Survey & clear £/m (1–2 storey)'],['gutRate3','Survey & clear £/m (3 storey)'],['gutMin','Gutter minimum £'],['guard','Downpipe guard £ each'],['fascia','Fascia & soffit £/m'],['gutSetup','Set-up & pack-down (h, billed)'],['gutSpeed','Clear speed m/hr (1–2 storey)'],['gutSpeed3','Clear speed m/hr (3 storey)'],['fasSpeed','Fascia speed m/hr']]],
   ['Windows',[['perWin','Per window £'],['priceT','Terrace £'],['priceS','Semi £'],['priceD','Detached £'],['stdT','Windows in std terrace'],['stdS','Windows in std semi'],['stdD','Windows in std detached'],['sillT','Sills & doors, terrace £'],['sillS','Sills & doors, semi £'],['sillD','Sills & doors, detached £'],['firstClean','First clean uplift %'],['winMins','Minutes per window'],['winSetup','Set-up minutes (not billed)'],['waterPerWin','Litres per window'],['waterCost','Pure water £/litre']]],
   ['Roof',[['scrape','Scraping £/m²'],['lpw','Low pressure wash £/m²'],['steepUp','Steep pitch uplift %'],['mossModUp','Moderate moss uplift %'],['mossHeavyUp','Heavy moss uplift %'],['roofSetup','Set-up & pack-down (h, billed)'],['scrapeRate','Scraping m²/hr per worker'],['lpwRate','LP wash m²/hr'],['towerDay','Scaffold tower £/day'],['towerErect','Tower erect (h per position)'],['towerDismantle','Tower dismantle (h per position)']]],
@@ -45,7 +48,7 @@ const RATE_GROUPS = [
 ];
 const SURF = {block:['Block paving','sf_block',1],concrete:['Concrete','sf_concrete',0],tarmac:['Tarmac','sf_tarmac',0],stone:['Natural stone / Indian sandstone','sf_stone',1],imprint:['Imprinted concrete','sf_imprint',0],porcelain:['Porcelain','sf_porcelain',1],deck:['Decking','sf_deck',0]};
 // discount fields on each quote section: [field key, which quote group it comes off]
-const DISC = [['Pw', n=>n==='Pressure washing'], ['Gt', n=>n==='Gutters'], ['Wn', n=>n.startsWith('Windows')], ['Rf', n=>n==='Roof cleaning'], ['Sw', n=>n==='Render soft wash'], ['Cx', n=>n==='Access & site conditions']];
+const DISC = [['Pw', n=>n==='Pressure washing'], ['Gt', n=>n==='Gutters'], ['Wn', n=>n.startsWith('Windows')], ['Rf', n=>n==='Roof cleaning'], ['Sw', n=>n==='Render soft wash'], ['Sp', n=>n==='Solar panels'], ['Cx', n=>n==='Access & site conditions']];
 const CX = [
   ['cx_hose','Hose / reel run over 30 m from van'],['cx_parking','Restricted parking / unloading'],['cx_narrow','Narrow or gated side access'],['cx_steps','Steps, slopes or levels'],
   ['cx_move','Cars, furniture or pots to move'],['cx_weeds','Heavy weeds to remove first'],['cx_stain','Oil, rust or gum spot treatment'],['cx_water','No outside tap (bring water)']
@@ -87,7 +90,7 @@ let ramsTouched = false;
 function autoRams(){
   if(ramsTouched) return;
   const on = id => $(id) && $(id).checked;
-  const windowsOnly = on('on-wn') && !on('on-pw') && !on('on-gt') && !on('on-rf') && !on('on-sw');
+  const windowsOnly = on('on-wn') && !on('on-pw') && !on('on-gt') && !on('on-rf') && !on('on-sw') && !on('on-sp');
   $('coRams').checked = !windowsOnly;
 }
 let rfChems = null; // roof chemical treatments (null = not chosen yet, defaults to the usual roof biocide)
@@ -286,7 +289,7 @@ function renderCx(){
 function syncSvc(){ document.querySelectorAll('.svc').forEach(s=>{ s.closest('section').querySelector('.svc-body').hidden = !s.checked; }); }
 
 /* ---------- calculation ---------- */
-const TASKW = {wSetup:'Set-up & pack-down', wCx:'Access extras', wTower:'Scaffold tower', wPw:'Pressure washing', wGt:'Gutters', wWn:'Windows', wRf:'Roof cleaning', wSw:'Render soft wash'};
+const TASKW = {wSetup:'Set-up & pack-down', wCx:'Access extras', wTower:'Scaffold tower', wPw:'Pressure washing', wGt:'Gutters', wWn:'Windows', wRf:'Roof cleaning', wSw:'Render soft wash', wSp:'Solar panels'};
 /* ---------- price lock ----------
    Every save remembers the selling prices used (state.pricedWith). Once a quote is no longer a draft
    (sent, accepted or declined) it keeps those selling prices; costs (wages, fuel, sand and chemical
@@ -383,6 +386,27 @@ function calcNow(){
     task('pw', 'Pressure washing', rig + wh/w, w, 3);
     if(washSum>0 && washSum<R.pwMin) line(g, 'Minimum pressure washing charge', R.pwMin-washSum, `Wash total ${gbp(washSum)} topped up to ${gbp(R.pwMin)}`);
     if($('cx_water').checked) o.warn.push(['b','No outside tap: the rig uses about 21 L/min and the 240 L buffer tank lasts roughly 11 minutes. Arrange water before booking.']);
+  }
+
+  // Solar panels: £ a panel (heavy soiling and three storeys cost more), with a minimum; cleaned with the water-fed pole
+  if($('on-sp').checked){
+    const g = grp('Solar panels');
+    const n = Math.max(0, Math.round(num('spN'))), st = +$('spSt').value || 2, heavy = $('spSoil').value==='heavy';
+    const D = k => R[k]!=null ? +R[k] : DEF[k];
+    if(n){
+      const w = want('wSp', crew);
+      const up = st>=3 ? 1 + D('solar3Up')/100 : 1, each = (D('solarRate') + (heavy ? D('solarHeavy') : 0)) * up, base = n*each, min = D('solarMin');
+      const where = st>=3 ? '3 storey roof' : st===2 ? '2 storey roof' : 'ground / single storey';
+      line(g, `Solar panel clean (${n} panel${n>1?'s':''}, ${where})`, Math.max(base, min),
+        base < min ? `Minimum solar panel charge (${n} × ${gbp(each)} = ${gbp(base)})` : `${n} × ${gbp(each)}${heavy ? ` (incl. ${gbp(D('solarHeavy')*up)} heavy soiling)` : ''}${st>=3 ? ` (incl. ${D('solar3Up')}% three storey)` : ''}`);
+      const mins = n * (st===1 ? D('solarMins1') : D('solarMins')) * (heavy ? 1.5 : 1) * (st>=3 ? 1.25 : 1);
+      o.setupT += D('solarSetup');
+      task('sp', 'Solar panels', mins/60/w, w, 3);
+      o.cost.water += n * D('solarWater') * (heavy ? 1.5 : 1) * R.waterCost;
+      o.notes.push('Solar panels are cleaned from the ground with a water-fed pole, purified water and a soft brush: no pressure washer and no detergents, so your panel warranty is not affected. Panels dry spot-free.');
+      o.notes.push('In warm weather we clean panels early or late in the day: cold water on hot glass in full sun can damage it.');
+      if(st>=3) o.warn.push(['w', 'Three storey solar panels: check the water-fed pole reaches the top row from the ground before booking.']);
+    } else o.warn.push(['w', 'Solar panels: enter how many panels there are.']);
   }
 
   // Gutters
@@ -627,7 +651,7 @@ function calcNow(){
   if(adj) line(ag, adj<0?'Discount':'Adjustment', adj);
   sub += adj;
   // window cleaning has no minimum charge: commercial jobs with windows, and residential jobs that are windows only
-  const winOnly = $('on-wn').checked && !$('on-pw').checked && !$('on-gt').checked && !$('on-rf').checked && !$('on-sw').checked;
+  const winOnly = $('on-wn').checked && !$('on-pw').checked && !$('on-gt').checked && !$('on-rf').checked && !$('on-sw').checked && !$('on-sp').checked;
   const min = ctype==='com' ? ($('on-wn').checked ? 0 : R.minCom) : (winOnly ? 0 : R.minRes);
   // the minimum charge is judged before section discounts, so a discount always comes off the price
   const pre = sub + o.discTotal;
@@ -665,7 +689,7 @@ function calcNow(){
   o.costTotal = o.costs.reduce((s,x)=>s+x[1],0);
   // what each service costs on its own (its labour, materials and petrol), so a job made from part of a quote gets its own
   // costs; set-up, travel, idle time and the van are shared between the jobs (supabase/job-from-quote.sql)
-  const gname = id => ({pw:'Pressure washing', gt:'Gutters', rf:'Roof cleaning', te:'Roof cleaning', td:'Roof cleaning', sw:'Render soft wash'})[id] || (id==='wn' ? (o.groups.find(g=>/^Windows/.test(g.name))||{}).name : null);
+  const gname = id => ({pw:'Pressure washing', gt:'Gutters', rf:'Roof cleaning', te:'Roof cleaning', td:'Roof cleaning', sw:'Render soft wash', sp:'Solar panels'})[id] || (id==='wn' ? (o.groups.find(g=>/^Windows/.test(g.name))||{}).name : null);
   o.byGroup = {};
   o.tasks.forEach(t=>{ const n = gname(t.id); if(n) o.byGroup[n] = (o.byGroup[n]||0) + t.dur*t.w*P; });
   o.mats.forEach(m=>{ if(m.cost) o.byGroup[m.group] = (o.byGroup[m.group]||0) + m.cost; });
@@ -827,7 +851,7 @@ let lastQuoteModel = null;
    and staff can make a job from some sections only. Each service section keeps its own price; shared charges
    (travel, access, commercial) come with any choice, the minimum charge still applies, then VAT.
    The same sums run in the customer's online quote (q.html) and the quote-public function. */
-const SECTION_RX = /^(Pressure washing|Gutters|Roof cleaning|Windows|Render soft wash)/;
+const SECTION_RX = /^(Pressure washing|Gutters|Roof cleaning|Windows|Render soft wash|Solar panels)/;
 const TOPUP = 'Minimum charge top-up';
 // First Clean Surcharge: a regular window clean's one-off charge for the first visit (a line in the Windows section).
 // Any section discount comes off it in proportion. Amounts are before VAT.
@@ -1132,7 +1156,7 @@ $('qBackList').onclick = ()=> show('quotes');
 $('newJob').onclick = ()=>{
   ['cust','addr','pc','phone','email','jobNotes','gtRepD','cxOtherD','milesOv'].forEach(id=>$(id).value='');
   ['adj','gtM','gtGuard','gtFas','gtRep','wnCount','wnCons','wnOwn','cxOther','coPerm','otherCost'].forEach(id=>$(id).value=0); DISC.forEach(([k])=>{ $('ds'+k+'V').value=0; $('ds'+k+'T').value='pct'; $('ds'+k+'R').value=''; }); $('wnPrice').value='builder'; $('wnFreq').value='4'; $('wnFcT').value='pct'; $('wnFcV').value=R.firstClean; ramsTouched = false;
-  $('workers').value=1; ['wSetup','wCx','wPw','wGt','wWn','wRf','wSw','wTower'].forEach(id=>$(id).value=''); $('swMode').value='standard'; $('swType').value='S2'; $('rfPos').value=1; $('coFreq').value=1;
+  $('workers').value=1; ['wSetup','wCx','wPw','wGt','wWn','wRf','wSw','wSp','wTower'].forEach(id=>$(id).value=''); $('spN').value=0; $('spSt').value='2'; $('spSoil').value='normal'; $('swMode').value='standard'; $('swType').value='S2'; $('rfPos').value=1; $('coFreq').value=1;
   document.querySelectorAll('#cxList input, #gtCons, #gtHeavy, #wnFirst, #wnFcOn, #coOoh, #coInd, #coBar').forEach(c=>c.checked=false);
   pwRows=[{name:'Driveway',surf:'block',sqm:0,soil:'normal',sand:true,chems:[]}];
   rfRows=[newRf(1)]; renderRf();
@@ -1662,6 +1686,7 @@ function worksheet(o){
   if(on('wn')) inputs.windows = {count:+v('wnCount')||0, type:v('wnType'), storeys:v('wnSt'), sills:v('wnSills'), first_clean:v('wnFirst'), how_often_weeks:+v('wnFreq')||null};
   if(on('gt')) inputs.gutters = {metres:+v('gtM')||0, storeys:v('gtSt'), guards:+v('gtGuard')||0, fascia_m:+v('gtFas')||0, conservatory:v('gtCons'), heavy:v('gtHeavy'), repairs:v('gtRepD')||''};
   if(on('rf')) inputs.roof = {storeys:v('rfSt'), moss:v('rfMoss'), tower:v('rfTw'), positions:+v('rfPos')||0, sections:rfRows.map(r=>({name:r.name, sqm:+r.sqm||0, pitch:RF_PITCH[r.pitch]||r.pitch, cover:RF_COVER[r.cover]||r.cover, method:RF_METHOD[r.method]||r.method}))};
+  if(on('sp')) inputs.solar = {panels:+v('spN')||0, where:({1:'Ground / single storey', 2:'2 storey roof', 3:'3 storey roof'})[v('spSt')]||v('spSt'), soiling:v('spSoil')};
   if(on('sw')) inputs.render = {pricing:v('swMode')==='measured' ? 'Measured job' : 'Standard property', property:v('swMode')==='measured' ? null : (SW_TYPES.find(x=>x[0]===v('swType'))||[])[1],
     areas:swRows.filter(r=>swM2(r)>0).map(r=>({name:r.name, width_m:+r.w||0, height_m:+r.h||0, qty:+r.qty||0, less_m2:+r.less||0, sqm:swM2(r)}))};
   if(on('pw')) inputs.pressure = pwRows.filter(r=>+r.sqm>0).map(r=>({name:r.name, surface:(SURF[r.surf]||[r.surf])[0], sqm:+r.sqm||0, soiling:r.soil, sand:!!r.sand, grout:!!r.grout, chemicals:(r.chems||[]).map(id=>(R.chems.find(c=>c.id===id)||{}).name||id)}));

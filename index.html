@@ -167,6 +167,21 @@
         </div>
       </section>
 
+      <!-- SOLAR PANELS -->
+      <section class="card" id="sec-sp">
+        <div class="svc-head"><h2>Solar panels <span class="tag">£/panel</span></h2><label class="switch"><input type="checkbox" class="svc" id="on-sp"></label></div>
+        <div class="svc-body">
+          <div class="fields">
+            <label class="f">Workers<input id="wSp" type="number" min="1" max="6" placeholder="whole crew"></label>
+            <label class="f">Number of panels<input id="spN" type="number" min="0" step="1" value="0" inputmode="numeric"></label>
+            <label class="f">Where<select id="spSt"><option value="1">Ground or single storey</option><option value="2" selected>2 storey roof</option><option value="3">3 storey roof</option></select></label>
+            <label class="f">Soiling<select id="spSoil"><option value="normal">Normal</option><option value="heavy">Heavy (bird droppings, lichen)</option></select></label>
+          </div>
+          <div class="fields disc"><label class="f">Solar panels discount<span class="inrow"><select id="dsSpT" aria-label="Discount type"><option value="pct">%</option><option value="gbp">£</option></select><input id="dsSpV" type="number" min="0" step="0.5" value="0" inputmode="decimal"></span></label><label class="f">Reason (shown on quote)<input id="dsSpR" placeholder="e.g. Loyalty discount"></label></div>
+          <p class="hint">Cleaned from the ground with the water-fed pole, pure water and a soft brush. Never pressure washed. Book early or late in summer: cold water on hot panels in full sun can crack the glass.</p>
+        </div>
+      </section>
+
       <!-- GUTTERS -->
       <section class="card" id="sec-gt">
         <div class="svc-head"><h2>Gutters <span class="tag">£/m</span></h2><label class="switch"><input type="checkbox" class="svc" id="on-gt"></label></div>
@@ -348,9 +363,9 @@
 <main id="view-jobs" class="wrap" hidden></main>
 
 <main id="view-invoices" class="wrap" hidden></main>
-<!-- PORTFOLIOS (filled by portfolio.js?v=2a55b6f808) -->
+<!-- PORTFOLIOS (filled by portfolio.js?v=8eba191c86) -->
 <main id="view-portfolio" class="wrap" hidden></main>
-<!-- CUSTOMER PORTAL (filled by portal.js?v=07b512175d) -->
+<!-- CUSTOMER PORTAL (filled by portal.js?v=ca443d652d) -->
 <main id="view-portal" class="wrap" hidden></main>
 
 <main id="view-marketing" class="wrap" hidden>
@@ -500,18 +515,18 @@
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="config.js"></script>
 <script src="vendor/supabase-2.117.3.js"></script>
-<script src="purgo.js?v=37ec7f1cbf"></script>
+<script src="purgo.js?v=62c3eeea04"></script>
 <script src="measure.js?v=aebc3038fa"></script>
-<script src="portfolio.js?v=2a55b6f808"></script>
+<script src="portfolio.js?v=8eba191c86"></script>
 <script src="mail.js?v=71f000e80a"></script>
 <script src="accounts.js?v=2a65a2e6c4"></script>
-<script src="jobs.js?v=c9885d3faf"></script>
+<script src="jobs.js?v=96a27e470d"></script>
 <script src="invoices.js?v=49043cef7d"></script>
 <script src="reminders.js?v=b27dbacd9a"></script>
-<script src="home.js?v=2130668431"></script>
-<script src="today.js?v=ecd4bc715a"></script>
+<script src="home.js?v=4326019e1e"></script>
+<script src="today.js?v=6472e0a875"></script>
 <script src="growth.js?v=8f76452283"></script>
-<script src="portal.js?v=07b512175d"></script>
+<script src="portal.js?v=ca443d652d"></script>
 <script src="website.js?v=afe6545b23"></script>
 <script src="letters.js?v=e78dab31c1"></script>
 </body>
