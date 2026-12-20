@@ -4,6 +4,7 @@ const DEF = {
   pwRate:3, heavySoil:1.00, pwSetup:0, pwSetupTime:0.33, pwMin:90,
   sf_block:55, sf_concrete:70, sf_tarmac:55, sf_stone:40, sf_imprint:60, sf_porcelain:65, sf_deck:35,
   sandBag:5.49, sandCover:10, sandRate:80, sandMarkup:20,
+  groutBag:45, groutCover:20, groutRate:20, groutMarkup:20,
   chemLabour:0.50, chemApp:200,
   gutRate:3.00, gutRate3:4.00, gutMin:60, guard:8, fascia:4, gutSpeed:40, gutSpeed3:28, fasSpeed:25, gutSetup:0.25,
   perWin:1.5, priceT:13, priceS:15, priceD:20, stdT:8, stdS:10, stdD:14, sillT:5, sillS:8, sillD:12,
@@ -26,6 +27,7 @@ const RATE_GROUPS = [
   ['Travel & fuel',[['freeMiles','Free travel radius (miles)'],['perMile','Travel charge £/mile beyond radius'],['roadFactor','Road distance factor'],['avgMph','Average travel speed mph'],['vanMpg','Van mpg (Transit Custom)'],['rigLph','Pressure washer petrol L/hr']]],
   ['Pressure washing',[['pwRate','Wash & slurry £/m²'],['heavySoil','Heavy soiling uplift £/m²'],['pwMin','Pressure washing minimum £'],['pwSetupTime','Set-up & pack-down time (h, not billed)'],['sf_block','Block paving m²/hr'],['sf_concrete','Concrete m²/hr'],['sf_tarmac','Tarmac m²/hr'],['sf_stone','Natural stone m²/hr'],['sf_imprint','Imprinted concrete m²/hr'],['sf_porcelain','Porcelain m²/hr'],['sf_deck','Decking m²/hr']]],
   ['Sand',[['sandBag','Kiln sand 25kg bag £'],['sandCover','m² per bag (refill)'],['sandRate','Sand brushing m²/hr per worker'],['sandMarkup','Sand markup %']]],
+  ['Patio grout',[['groutBag','Patio grout 14kg tub £'],['groutCover','m² per tub'],['groutRate','Grouting m²/hr per worker'],['groutMarkup','Grout markup %']]],
   ['Gutters',[['gutRate','Survey & clear £/m (1–2 storey)'],['gutRate3','Survey & clear £/m (3 storey)'],['gutMin','Gutter minimum £'],['guard','Downpipe guard £ each'],['fascia','Fascia & soffit £/m'],['gutSetup','Set-up & pack-down (h, billed)'],['gutSpeed','Clear speed m/hr (1–2 storey)'],['gutSpeed3','Clear speed m/hr (3 storey)'],['fasSpeed','Fascia speed m/hr']]],
   ['Windows',[['perWin','Per window £'],['priceT','Terrace £'],['priceS','Semi £'],['priceD','Detached £'],['stdT','Windows in std terrace'],['stdS','Windows in std semi'],['stdD','Windows in std detached'],['sillT','Sills & doors, terrace £'],['sillS','Sills & doors, semi £'],['sillD','Sills & doors, detached £'],['firstClean','First clean uplift %'],['winMins','Minutes per window'],['winSetup','Set-up minutes (not billed)'],['waterPerWin','Litres per window'],['waterCost','Pure water £/litre']]],
   ['Roof',[['scrape','Scraping £/m²'],['lpw','Low pressure wash £/m²'],['steepUp','Steep pitch uplift %'],['mossModUp','Moderate moss uplift %'],['mossHeavyUp','Heavy moss uplift %'],['roofSetup','Set-up & pack-down (h, billed)'],['scrapeRate','Scraping m²/hr per worker'],['lpwRate','LP wash m²/hr'],['towerDay','Scaffold tower £/day'],['towerErect','Tower erect (h per position)'],['towerDismantle','Tower dismantle (h per position)']]],
@@ -47,7 +49,7 @@ const esc = s => String(s??'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>
 const normPc = s => String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const fmtPc = s => { const n = normPc(s); return n.length>=5 ? n.slice(0,-3)+' '+n.slice(-3) : n; };
 
-const COST_KEYS = ['labourPaid','targetMargin','sandBag','sandMarkup','vanMpg','rigLph','waterCost'];
+const COST_KEYS = ['labourPaid','targetMargin','sandBag','sandMarkup','groutBag','groutMarkup','vanMpg','rigLph','waterCost'];
 const clone = x => JSON.parse(JSON.stringify(x));
 let R = clone(DEF), ROLE = null, ME = null, ratesDirty = false, removedChems = [];
 // Price list changes save themselves a moment after you stop typing (and straight away if the app is closed or hidden).
@@ -243,6 +245,7 @@ function renderPw(){
     <label class="f">Soiling<select id="pw_o_${i}" data-i="${i}" data-f="soil">${['light','normal','heavy'].map(v=>`<option value="${v}" ${v===r.soil?'selected':''}>${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
     ${chemPicker('pw:'+i, 'Chemical treatments')}
     <label class="ck" style="align-self:center"><input type="checkbox" id="pw_d_${i}" data-i="${i}" data-f="sand" ${r.sand?'checked':''}>Re-sand joints</label>
+    <label class="ck" style="align-self:center"><input type="checkbox" id="pw_g_${i}" data-i="${i}" data-f="grout" ${r.grout?'checked':''}>Re-grout patio</label>
     <button class="btn sm rm" type="button" data-rmpw="${i}">Remove</button></div>`).join('') || '<p class="hint">No areas yet.</p>';
   renderRfChem();
 }
@@ -260,15 +263,18 @@ const TASKW = {wSetup:'Set-up & pack-down', wCx:'Access extras', wTower:'Scaffol
 let pricing = {status:'draft', snap:null, current:false};
 function priceSnap(){
   const rates = {};
-  Object.keys(R).forEach(k=>{ if(k!=='chems' && k!=='sandBagSell' && !COST_KEYS.includes(k)) rates[k] = R[k]; });
+  Object.keys(R).forEach(k=>{ if(k!=='chems' && k!=='sandBagSell' && k!=='groutBagSell' && !COST_KEYS.includes(k)) rates[k] = R[k]; });
   return { at:new Date().toISOString(), rates,
     sandBagSell: R.sandBagSell!=null ? R.sandBagSell : (R.sandBag||0)*(1+(R.sandMarkup||0)/100),
+    groutBagSell: groutSell(R),
     chems: R.chems.map(c=>({id:c.id, name:c.name, cover:c.cover, app:c.app, sell: c.sell!=null ? c.sell : (c.cost||0)*(1+(c.markup||0)/100)})) };
 }
+function groutSell(X){ return X.groutBagSell!=null ? X.groutBagSell : (X.groutBag!=null ? X.groutBag : DEF.groutBag)*(1+(X.groutMarkup!=null ? X.groutMarkup : DEF.groutMarkup)/100); }
 const isLocked = () => !!pricing.snap && pricing.status!=='draft' && !pricing.current;
 function lockedRates(){
   const s = pricing.snap, L = Object.assign({}, R, s.rates);
   L.sandBagSell = s.sandBagSell;
+  L.groutBagSell = s.groutBagSell!=null ? s.groutBagSell : groutSell(R);   // quotes priced before grout existed use today's price
   L.chems = s.chems.map(c=>{ const now = R.chems.find(x=>x.id===c.id) || {}; return Object.assign({}, now, c, {cost: now.cost||0, markup: now.markup||0}); });
   R.chems.forEach(c=>{ if(!L.chems.some(x=>x.id===c.id)) L.chems.push(c); });
   return L;
@@ -282,7 +288,7 @@ function calc(){
 function calcNow(){
   const crew = Math.max(1, Math.round(num('workers')));
   const L = R.labour;
-  const o = {groups:[], tasks:[], rigH:0, setupT:0, crew, cost:{sand:0, chem:0, water:0}, warn:[], notes:[], mats:[]};   // mats: materials and kit the job needs
+  const o = {groups:[], tasks:[], rigH:0, setupT:0, crew, cost:{sand:0, grout:0, chem:0, water:0}, warn:[], notes:[], mats:[]};   // mats: materials and kit the job needs
   const want = (id, def) => {
     const raw = String($(id).value).trim(); const v = raw==='' ? def : Math.max(1, Math.round(+raw)||1);
     if(v>crew) o.warn.push(['w', id==='wTower' ? `The scaffold tower needs ${v} people to put up and take down (PASMA guidance) but the crew is ${crew}.` : `${TASKW[id]} is set to ${v} people but the crew is ${crew}. Planned with ${crew}.`]);
@@ -327,6 +333,16 @@ function calcNow(){
         o.mats.push({group:g.name, name:'Kiln-dried sand (25 kg bags)', qty:bags, unit:'bags', cost:round2(matc), use:r.name});
         line(g, `${r.name}: kiln sand re-fill`, bags*sellBag + sH*L, `${bags} × 25kg bags at ${gbp(sellBag)} + ${sH.toFixed(1)}h brushing in`);
         if(!s[2]) o.warn.push(['w', `${r.name}: re-sanding is unusual on ${s[0].toLowerCase()}. Check it has sanded joints.`]);
+      }
+      if(r.grout){
+        // brush-in patio grout after the wash: whole tubs (an opened tub doesn't keep), labour at the ancillary rate
+        const cover = R.groutCover || DEF.groutCover, bags = Math.ceil(sqm / cover), costBag = R.groutBag!=null ? R.groutBag : DEF.groutBag;
+        const matc = bags*costBag, sellBag = groutSell(R), gH = sqm/(R.groutRate || DEF.groutRate);
+        o.cost.grout += matc; wh += gH;
+        o.mats.push({group:g.name, name:'Patio grout (14 kg tubs)', qty:bags, unit:'tubs', cost:round2(matc), use:r.name});
+        line(g, `${r.name}: re-grout joints`, bags*sellBag + gH*L, `${bags} × 14kg tub${bags>1?'s':''} at ${gbp(sellBag)} (${cover} m² each) + ${gH.toFixed(1)}h grouting`);
+        if(!['stone','porcelain','concrete'].includes(r.surf)) o.warn.push(['w', `${r.name}: re-grouting is for patio slabs. ${s[0]} ${r.surf==='block' ? 'has sanded joints: use re-sand instead.' : 'doesn\'t usually have grouted joints.'}`]);
+        if(r.sand) o.warn.push(['w', `${r.name}: both re-sand and re-grout are ticked. Joints are usually one or the other.`]);
       }
       normRow(r).chems.forEach(id=>{ wh += chemCharge(g, id, sqm, r.name); });
       if(r.surf==='tarmac') o.notes.push('Tarmac is washed at reduced pressure to avoid lifting the surface.');
@@ -578,6 +594,7 @@ function calcNow(){
   c.push(['Van diesel', vanL*diesel, `${(tv.miles*2).toFixed(1)} miles return · ${vanL.toFixed(1)} L at ${gbp(diesel)}`]);
   c.push(['Pressure washer petrol', o.rigH*R.rigLph*petrol, `${o.rigH.toFixed(1)}h × ${R.rigLph} L/h at ${gbp(petrol)}`]);
   c.push(['Kiln sand', o.cost.sand, '']);
+  if(o.cost.grout) c.push(['Patio grout', o.cost.grout, '']);
   c.push(['Chemicals', o.cost.chem, '']);
   c.push(['Pure water', o.cost.water, `at ${gbp(R.waterCost)}/L`]);
   c.push(['Other job costs', num('otherCost'), '']);
@@ -657,6 +674,7 @@ function standardNotes(o){
   if(pw){
     n.push('Cleaning can reveal damage already there, such as cracked slabs, loose blocks or failing joints. We will point out anything we find, but we cannot be responsible for it.');
     if(rows.some(r=>r.sand)) n.push('Joints are re-sanded with kiln-dried sand. A light top-up may be needed once it settles after rain.');
+    if(rows.some(r=>r.grout)) n.push('After washing, the patio joints are re-filled with a brush-in jointing compound. It needs a dry spell to set: please keep off it for 24 hours afterwards, and we may move the date if heavy rain or frost is forecast.');
   }
   // water is needed for washing, gutter flushing and low pressure roof washing (not a scrape-only roof)
   if(pw || has('Gutters') || (roof && rfRows.some(r=>+r.sqm>0 && r.method!=='scrape'))) n.push('We will need access to an outside tap. Please tell us in advance if there is not one.');
@@ -1575,7 +1593,7 @@ function worksheet(o){
   if(on('wn')) inputs.windows = {count:+v('wnCount')||0, type:v('wnType'), storeys:v('wnSt'), sills:v('wnSills'), first_clean:v('wnFirst'), how_often_weeks:+v('wnFreq')||null};
   if(on('gt')) inputs.gutters = {metres:+v('gtM')||0, storeys:v('gtSt'), guards:+v('gtGuard')||0, fascia_m:+v('gtFas')||0, conservatory:v('gtCons'), heavy:v('gtHeavy'), repairs:v('gtRepD')||''};
   if(on('rf')) inputs.roof = {storeys:v('rfSt'), moss:v('rfMoss'), tower:v('rfTw'), positions:+v('rfPos')||0, sections:rfRows.map(r=>({name:r.name, sqm:+r.sqm||0, pitch:RF_PITCH[r.pitch]||r.pitch, cover:RF_COVER[r.cover]||r.cover, method:RF_METHOD[r.method]||r.method}))};
-  if(on('pw')) inputs.pressure = pwRows.filter(r=>+r.sqm>0).map(r=>({name:r.name, surface:(SURF[r.surf]||[r.surf])[0], sqm:+r.sqm||0, soiling:r.soil, sand:!!r.sand, chemicals:(r.chems||[]).map(id=>(R.chems.find(c=>c.id===id)||{}).name||id)}));
+  if(on('pw')) inputs.pressure = pwRows.filter(r=>+r.sqm>0).map(r=>({name:r.name, surface:(SURF[r.surf]||[r.surf])[0], sqm:+r.sqm||0, soiling:r.soil, sand:!!r.sand, grout:!!r.grout, chemicals:(r.chems||[]).map(id=>(R.chems.find(c=>c.id===id)||{}).name||id)}));
   return {v:1, made:new Date().toISOString(), crew:o.crew, onsite_h:Math.round(o.hours*100)/100, travel_h:Math.round(o.travelH*2*100)/100,
     tasks:o.tasks.map(t=>({label:t.label, hours:Math.round(t.dur*100)/100, workers:t.w})),
     groups:o.groups.filter(g=>g.lines.length).map(g=>({name:g.name, lines:g.lines.map(l=>({label:l.label, amt:round2(l.amt), detail:l.detail||'', hidden:!!l.fold, discount:!!l.disc}))})),
